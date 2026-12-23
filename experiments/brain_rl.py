@@ -20,7 +20,6 @@ from training.trace_rl import TraceRL
 
 
 COPIES = 64
-EARLIER_BATCHES = 48
 CHECKPOINTS = 4
 SCENES = 1000
 
@@ -74,8 +73,8 @@ def teach(learner, arenas: list, batches: int, teaching: str):
         yield batch + 1
 
 
-def run(job: tuple[str, str, int, int, str, int]) -> list[dict]:
-    lesson, method, seed, scene_seed, teaching, batches = job
+def run(job: tuple[str, str, int, int, str, int, int]) -> list[dict]:
+    lesson, method, seed, scene_seed, teaching, earlier_batches, batches = job
     torch.set_num_threads(1)
     torch.set_flush_denormal(True)
     torch.manual_seed(seed)
@@ -86,7 +85,7 @@ def run(job: tuple[str, str, int, int, str, int]) -> list[dict]:
     arenas = [LESSONS[name](COPIES, encoder, seed) for name in names]
     # The same brain and learner go through all earlier lessons first.
     for count in range(1, len(names)):
-        for _ in teach(learner, arenas[:count], EARLIER_BATCHES, teaching):
+        for _ in teach(learner, arenas[:count], earlier_batches, teaching):
             pass
     rows = []
     for batch in teach(learner, arenas, batches, teaching):
@@ -109,6 +108,8 @@ def main() -> None:
     parser.add_argument("--scene-seed", type=int, default=999_001)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--teaching", nargs="+", choices=TEACHING, default=["mixed"])
+    parser.add_argument("--earlier-batches", type=int, default=48,
+                        help="batches on each earlier lesson before the next one starts")
     parser.add_argument("--batches", type=int, default=48, help="a multiple of 4")
     parser.add_argument("--csv", type=Path)
     args = parser.parse_args()
@@ -118,7 +119,7 @@ def main() -> None:
     with ProcessPoolExecutor(args.workers) as pool:
         jobs = product(
             [args.lesson], args.methods, args.seeds, [args.scene_seed], args.teaching,
-            [args.batches])
+            [args.earlier_batches], [args.batches])
         for result in pool.map(run, jobs):
             rows += result
             scores = "  ".join(
