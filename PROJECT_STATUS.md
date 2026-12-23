@@ -1,0 +1,135 @@
+# Tiến độ dự án
+
+Cập nhật: 23/12/2026
+
+| Phần | Trạng thái |
+|---|---|
+| **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
+| **Bộ não** | Chưa thiết kế. Có nguyên mẫu Arcuate Body để thử nghiệm |
+| **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
+| **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
+| **Robot thật** | Chưa bắt đầu |
+
+## Kết quả vision mới nhất
+
+Đo trên cảnh mới, không dùng khi chỉnh code. Vision tự chọn mục tiêu, không cần mô phỏng chỉ định.
+
+| Bài thử | Kết quả |
+|---|---|
+| Chọn đúng một vật đang động | **160/160** cảnh |
+| Không chọn gì khi mọi vật đứng yên | **40/40** cảnh |
+| Bắt lại mục tiêu sau khi bị che lâu | **143/160** cảnh |
+| Bắt lại mục tiêu sau khi robot quay đi rồi quay lại | **78/80** cảnh |
+
+## Giới hạn đã biết
+
+- **Hai vật giống hệt nhau:** đúng 5/40 cảnh, sai 1/40, còn lại báo "chưa chắc".
+- **Vật nhái hẹp hơn mục tiêu:** đúng 32/40 cảnh.
+- **Chưa bật trong vòng tự hành:** bộ nhớ chung và tự chọn mục tiêu đang là tùy chọn.
+- **Mới thử trong mô phỏng** với vật đơn giản. Phần lớn bài thử dùng tư thế robot chính xác.
+- **Mức khớp với mạch thật của *C. salei*** chưa được đối chiếu.
+
+## Việc tiếp theo
+
+Thống nhất thiết kế bộ não: từ mục tiêu vision đưa sang, chọn quay lại nhìn, tiến tới, đứng rình hay tránh.
+
+# Chi tiết
+
+File ghi bằng `chữ thế này` thay cho liên kết là file chưa đưa vào git. Bảng kết quả xếp theo quá trình phát triển, nên dòng cũ có thể mô tả bản đã được thay thế.
+
+## Hạ tầng MuJoCo và các thử nghiệm đã có
+
+Các vòng CPG, IK, phản hồi chân, chọn hướng và Arcuate Body dưới đây là hạ tầng hoặc nguyên mẫu đã chạy để thử nghiệm. Kết quả của chúng mô tả ứng xử trong từng cảnh MuJoCo. Kiến trúc phần não và mô hình vận động theo *C. salei* vẫn thuộc phần thiết kế của chủ dự án.
+
+```mermaid
+flowchart TD
+    SIM["MuJoCo · robot 8 chân, 24 khớp"] --> S["MuJoCoVisionSensors · RGB-D, LiDAR 360°, tư thế camera"]
+    S -->|"RGB-D + tư thế camera"| M["MotionDetector · căn ảnh rồi đo thay đổi"]
+    S -->|"RGB"| P["PrimaryVision · cắt vùng chú ý và tạo embedding"]
+    M -->|"Gợi ý vùng chú ý"| MEM["AttentionMemory · lưu và xác nhận lại mục tiêu"]
+    MEM -->|"Gợi ý vùng chú ý"| P
+    S -->|"Depth"| D["DepthEncoder · khoảng cách trái, giữa, phải"]
+    S -->|"LiDAR"| L["SecondaryVision · khoảng cách 8 hướng"]
+    P --> V["VisualIntergration · gom kết quả"]
+    M --> V
+    D --> V
+    L --> V
+    V -->|"Khoảng cách depth và LiDAR"| A["DirectionSelector · tiến, rẽ, lùi, dừng"]
+    V -->|"Điểm RGB-D trong hệ thân"| B["Spatial attention · hướng và số đo LiDAR cùng cung"]
+    B -.->|"Bài thử Arcuate Body"| AB["Tám cung · hướng chú ý và lệnh di chuyển"]
+    AB -.-> C
+    AB -.->|"Hướng sắp rẽ · vùng cắt riêng"| P
+    A --> C["LegController · CPG → quỹ đạo → hiệu chỉnh tiếp xúc → IK"]
+    SIM -->|"Lực tiếp xúc của 8 chân"| C
+    C -->|"24 góc khớp mục tiêu"| SIM
+```
+
+1. Vòng tự hành (`simulation/autonomous_navigation.py`) lấy quan sát cảm biến mỗi **0,2 giây**. [Bộ đọc cảm biến](simulation/vision_sensors.py) lấy ảnh BGR, depth đã căn với ảnh màu, scan 360° và tư thế camera từ cùng trạng thái MuJoCo.
+2. [VisualIntergration](nervous_system/optic_neuroplis/visual_integration.py) điều phối các nhánh. MotionDetector căn ảnh theo tư thế camera và depth, rồi tìm vùng thay đổi trong phần trùng lấp. [AttentionMemory](nervous_system/optic_neuroplis/attention_memory.py) lấy một gợi ý chuyển động làm dấu vết ban đầu, lưu ngoại hình và vị trí RGB-D, rồi xác nhận lại dấu vết qua các khung hình. PrimaryVision dùng Laplacian khi thiếu gợi ý phù hợp.
+3. [DirectionSelector](nervous_system/arcuate_body/direction_selector.py) chọn lệnh từ khoảng cách depth và LiDAR. Vòng tự hành giữ lệnh này đến lần quan sát tiếp theo.
+4. [LegController](nervous_system/subesophageal_ganglion/leg_controller.py) cập nhật mục tiêu ở mỗi bước vật lý **2 ms**. CPG tạo pha, quỹ đạo đổi pha thành tọa độ chân, phản xạ tiếp xúc hạ chân đang chống nếu chưa chạm đất, và IK đổi tọa độ đã hiệu chỉnh thành góc khớp. Lực tiếp xúc ở bước vật lý tiếp theo đóng vòng phản hồi.
+
+[Bước chiếu không gian](nervous_system/arcuate_body/spatial_projection.py) xuất thêm `spatial_attention` khi có hiệu chuẩn camera theo thân. Kết quả giữ riêng vị trí và khoảng cách ngang từ RGB-D với khoảng cách LiDAR gần nhất trong cùng cung. Trong bài thử vật cố định, khi thân xoay trái **27°**, hướng chú ý chuyển từ cung `front_left` sang `front`.
+
+Arcuate Body (`nervous_system/arcuate_body/arcuate_body.py`) có hai nhóm hoạt động theo tám cung, một nhóm cho hướng chú ý và một nhóm cho ý định di chuyển. Tín hiệu chú ý có thể giữ một cung bên trái hoạt động dù số đo LiDAR loại cung đó khỏi các hướng có thể đi. Bài thử riêng nối đầu ra di chuyển với LegController. Vòng tự hành gốc vẫn dùng DirectionSelector làm đối chứng.
+
+## Kết quả đã kiểm tra
+
+| Bài thử MuJoCo | Kết quả |
+|---|---|
+| **Tránh một vật cản trong sân phẳng, 15 giây** | Robot tự rẽ, đi tiếp và vượt vật cản với **0 bước chạm vật cản hoặc tường**. Vị trí cuối theo trục tiến là **1,547 m**. Đối chứng ép đi thẳng chạm vật cản và kết thúc ở khoảng **0,668 m** theo trục tiến. |
+| **Tiến trên địa hình gồ ghề, 8 giây** | Bật phản hồi tiếp xúc đi được **0,880 m** so với **0,743 m** khi tắt. Tỷ lệ mẫu chân đang ở pha chống nhưng thiếu tiếp xúc là **28,75%** so với **40,45%**. |
+| **Chuyển chú ý với ba cảnh, 8 khung mỗi cảnh** | Khi vật di chuyển và camera đứng yên, bù quay giữ kết quả **8/8** khung hướng chú ý đúng vật. Khi camera quay tại chỗ và vật đứng yên, số khung chuyển chú ý nhầm giảm từ **8/8 xuống 0/8**. Khi cả hai chuyển động trong cùng cảnh thử, số khung hướng chú ý đúng vật tăng từ **0/8 lên 8/8**. |
+| **Robot xoay quanh tâm thân, camera lệch tâm** | Bù quay giảm số khung chuyển chú ý nhầm từ **8/8 xuống 5/8**. Camera còn bị dịch vị trí khi thân xoay, nên kết quả này là động lực cho bước thử căn ảnh bằng depth. |
+| **Bù quay so với căn RGB-D, ba cảnh mới** | Khi camera quay và dịch vị trí trước vật tĩnh, số khung chuyển chú ý nhầm giảm từ **7/8 xuống 0/8**. Với vật di chuyển, cả hai chế độ hướng chú ý đúng **8/8** khi camera đứng yên và **8/8** khi camera cũng di chuyển trong cảnh thử. |
+| **Đi theo đường cong qua cảnh nhiều lớp che khuất** | Trên cùng 20 khung cảnh tĩnh, căn RGB-D giảm chuyển chú ý nhầm từ **9/20 xuống 0/20** so với chỉ bù quay. Với mục tiêu động, tâm chú ý do nhánh chuyển động dẫn tới đúng mục tiêu ở **2/11** khung còn thấy rõ một phần, so với **0/11** khi chỉ bù quay. [Bài thử che khuất](experiments/motion_occlusion.py) |
+| **Bộ nhớ chú ý trong cùng bài che khuất** | Bản có điểm tin cậy bắt lại **3/3** lần, so với **1/3** khi tắt bộ nhớ. Độ trễ là **0,4 s**, **0,2 s** và **0,2 s**. Số khung có gợi ý bám nhầm giảm từ **1 xuống 0**. Cả hai chế độ đều dùng căn RGB-D. |
+| **Giữ danh tính với vật gây nhiễu gần giống** | Hai chế độ đều chọn đúng mục tiêu trước khi bị che. Trong 20 khung sau khung khởi tạo, bật bộ nhớ tăng số khung chọn đúng từ **1 lên 7**, đồng thời tăng số khung chọn nhầm sang vật gây nhiễu từ **1 lên 12**. Đặc trưng màu và độ sâu hiện tại chưa đủ để duy trì danh tính khi hai vật giống nhau. [Bài thử danh tính](experiments/attention_identity.py) |
+| **Thêm dấu hiệu quỹ đạo trong cùng bài danh tính** | Với cùng dữ liệu, bộ nhớ màu và độ sâu có **12/20** khung bám nhầm. Thêm kiểm tra hướng chuyển động trong tọa độ thế giới giảm xuống **0/20**. Số khung chọn đúng thay đổi từ **7 xuống 6**, vì mạch từ chối các quan sát còn mơ hồ. |
+| **Thêm hướng vân bề mặt** | Trong cảnh bổ sung vạch dọc trên mục tiêu và vạch ngang trên vật gây nhiễu, các bộ theo dõi được khởi tạo cùng một điểm trên mục tiêu. Trong 18 khung kế tiếp, thêm vân vào màu và depth giảm bám nhầm từ **11 xuống 0**, giữ **5 khung chọn đúng**. Cảnh hai vật trơn giữ kết quả cũ vì không có vân rõ để so. |
+| **Tìm lại mục tiêu bằng vân sau che khuất** | Trên đúng 18 khung cảnh hai vật có vân, mở rộng vùng tìm và chỉ chấp nhận ứng viên có vân khớp chặt giúp tăng số khung chọn đúng từ **5 lên 9**, giữ **0 khung bám nhầm** và giảm số khung không chọn từ **13 xuống 9**. |
+| **Hai vật giống vân đi cắt ngang** | Trong 18 khung sau khởi tạo, bản trước và bản tìm lại bằng vân đều **chọn đúng 8, bám nhầm 9, không chọn 1**. Dấu vết chuyển sang vật gần hơn khi mục tiêu bị che hoàn toàn. Chế độ tìm lại chưa giải quyết được trường hợp phép khớp thường vẫn nhận nhầm vật khác. |
+| **Giữ ID qua che khuất trong cùng cảnh cắt ngang** | Mục tiêu giữ ID qua khung **11–12** ở trạng thái bị che và được xác nhận lại ở khung **13**. Bản có ID **chọn đúng 16, bám nhầm 0, không chọn 2** trên cùng 18 khung. |
+| **Hai vật giống nhau, che lâu và đổi chiều** | Camera đứng yên. Mục tiêu đổi chiều khi bị che hoàn toàn trong các khung **6–16**. Trong 23 khung chấm điểm, bản cũ **đúng 3, nhầm 20, không chọn 0**. Bản có ID **đúng 3, nhầm 10, không chọn 10**. ID gốc hết hạn ở khung **14**, trước khi vật xuất hiện lại ở khung **17**. Sau khi giữ ID lâu hơn lúc depth còn thấy vật che: **đúng 11, nhầm 0, không chọn 12**, bắt lại đúng ID gốc ở khung **18**. [Bài thử danh tính](experiments/attention_identity.py) |
+| **160 cảnh ngẫu nhiên, hai vật giống nhau** | Seed **1000–1159**, đổi ngẫu nhiên thời gian che, tốc độ, hướng, độ sâu, camera đứng yên hoặc robot đang đi. Kết thúc cảnh trên đúng mục tiêu: không ID **28/160**, có ID **47/160**, giữ ID lâu hơn **86/160** (KTC 95%: **46–61%**). Tỷ lệ khung bám nhầm trung bình ± SD: **43,7 ± 36,1%**, **18,9 ± 26,4%**, **13,4 ± 25,9%**. Bản giữ ID lâu hơn đúng **37/40** khi che 1–5 khung, **30/40** khi 6–11, **18/40** khi 12–16 và **1/40** khi 17–24. Mục tiêu được khởi tạo một lần từ nhãn mô phỏng ở khung 2, và vật che được đặt trên đường nhìn tới mục tiêu trong lúc che. [Bài thử ngẫu nhiên](experiments/random_occlusion.py), số liệu từng cảnh (`experiments/results/random_occlusion.csv`) |
+| **LiDAR theo dõi vị trí bằng đặc trưng chung với camera** | Camera chỉ trao vị trí và bề rộng của mục tiêu ở khung 2. LiDAR theo dõi tiếp bằng vị trí, vận tốc, bề rộng và giữ vật bị che theo vật đang che nó. Mã được chỉnh trên seed **1000–1159** và **51000–51079**, rồi chạy một lần trên seed mới **5000–5159** và **55000–55079**. Khi bị che, kết thúc đúng mục tiêu: bộ nhớ camera **93/160**, LiDAR **159/160** với nhiễu 0 và 1 cm, **147/160** với nhiễu 2 cm. Khi robot quay đi rồi quay lại: **0/80**, **78/80** và **69/80**. LiDAR không kết thúc trên vật nhiễu ở cảnh nào. Tư thế robot lấy chính xác từ mô phỏng, chuyển động quay được đặt trực tiếp, và chưa thử vật khác xuất hiện từ sau vật che. Luồng vision dùng bộ theo dõi này qua bộ nhớ chung tùy chọn ở dưới. [Bộ theo dõi](nervous_system/optic_neuroplis/shape_tracks.py), [bài thử](experiments/lidar_tracking.py), số liệu từng cảnh (`experiments/results/lidar_tracking.csv`) |
+| **LiDAR khi vị trí robot bị trôi** | Cùng 240 cảnh seed **5000–5159** và **55000–55079**, nhiễu LiDAR 1 cm. Kết thúc đúng mục tiêu: **236/240** khi không trôi, **237**, **237**, **236** và **231/240** khi sai số odometry là 2%, 5%, 10% và 20% mỗi bước chuyển động. Ở mức 20%, cảnh robot quay có sai số hướng lớn nhất trung vị **27,3°** và đúng **72/80**. [Bài thử](experiments/lidar_stress.py), số liệu (`experiments/results/lidar_drift.csv`) |
+| **Vật khác ló ra từ sau vật che** | Seed **70000–70039**, camera đứng yên, tấm che rộng 34–46 cm. LiDAR kết thúc đúng **38/40** khi không có vật khác, nhưng chỉ **1/40** khi vật ló ra trước có cùng bề rộng và **1/40** khi vật đó hẹp hơn (8 cm so với 15 cm). Bộ theo dõi nhận vật đầu tiên ló ra cạnh tấm che và chưa kiểm tra bề rộng. [Bài thử](experiments/lidar_stress.py), số liệu (`experiments/results/lidar_decoy.csv`) |
+| **Bộ nhớ chung camera và LiDAR** | Camera giữ màu, vân và độ tự tin danh tính. LiDAR giữ vị trí xung quanh và không được tăng độ tự tin danh tính. Vật ló ra chỉ là ứng viên cho đến khi camera xác nhận. Chỉnh trên seed **1000–1159**, **51000–51079**, **70000–70039**, rồi chạy một lần trên seed mới **9000–9159**, **59000–59079**, **80000–80039**, nhiễu LiDAR 1 cm. Kết thúc đúng mục tiêu theo thứ tự camera / LiDAR / bộ nhớ chung: bị che **86 / 159 / 153 trên 160**; robot quay đi **0 / 79 / 72 trên 80**; không có vật khác ló ra **0 / 40 / 37 trên 40**; vật ló ra khác màu **0 / 0 / 37**, khác vân **4 / 0 / 37**, hẹp hơn **0 / 0 / 35**, giống hệt **0 / 0 / 7**. Trừ cảnh giống hệt, bộ nhớ chung không kết thúc trên vật nhiễu ở cảnh nào trong 400 cảnh; với vật giống hệt, nó kết thúc sai **6/40** và không chọn **27/40**. Năm loại cảnh vật ló ra dùng chung 40 seed. Mục tiêu được mô phỏng chỉ định ở khung 2 và tư thế robot là chính xác. Tính năng này là tùy chọn, chưa bật trong vòng tự hành. [Bộ nhớ chung](nervous_system/optic_neuroplis/shared_memory.py), [bài thử](experiments/shared_memory.py), số liệu (`experiments/results/shared_memory.csv`) |
+| **Tự chọn mục tiêu theo chuyển động** | Có 2–4 vật hình trụ quanh robot, vật động đi 1,2–3 cm mỗi khung (0,2 giây). Seed mới **12000–12199**, mỗi cảnh chạy ở ba điều kiện: LiDAR nhiễu 1 cm, nhiễu 2 cm, và odometry sai 10% với nhiễu 1 cm. Ở cả ba điều kiện, bộ nhớ chung chọn một vật đang động làm mục tiêu đầu tiên trong **160/160** cảnh có vật động, giữ đến cuối **159/160**, và không chọn gì trong **40/40** cảnh mọi vật đứng yên. Thời gian chọn trung vị 5–5,5 khung (1,0–1,1 giây), lâu nhất 18 khung. Cách cũ theo thay đổi ảnh chọn đúng **57**, **57** và **59/160**, không chọn vật đứng yên lần nào. Sai số hướng cần nhìn khi mục tiêu ngoài khung hình: trung vị **0,2°**, lớn nhất **3,5°** (trung vị từng lượt). Bài thử chưa chấm việc chọn vật nào tốt hơn khi có hai vật cùng động, và chưa ghép với cảnh mục tiêu bị che lâu. Bật bằng `select_moving=True`, chưa bật trong vòng tự hành. [Bài thử](experiments/target_selection.py), [số liệu](experiments/results/target_selection.csv) |
+| **Cả chuỗi: tự chọn, bị che, bắt lại** | Bộ nhớ chung sau khi sửa cách so khớp, chạy một lần trên seed mới **21000–21159**, **71000–71079**, **90000–90039**. Khi mô phỏng chỉ định mục tiêu, 400 cảnh không có vật giống hệt kết thúc đúng **377** (bản trước **372** trên cùng cảnh, 5 cảnh được sửa, 0 cảnh hỏng), không chọn **23**, sai **0**. Khi vision tự chọn: ở 160 cảnh mục tiêu bị tấm che che lâu (không có vật khác, khác màu, khác vân, hẹp hơn; dùng chung 40 seed), nhìn đúng mục tiêu ở cuối **143/160**, nhớ đúng vị trí (sai dưới 10 cm) **151/160**; ở 80 cảnh robot quay đi, **78/80** cho cả hai. Ở 160 cảnh hai vật che nhau, vision chọn vật phía trước trong **154** cảnh nên vật được chọn không bị che; nhớ đúng vị trí **156/160**, và một cảnh kết thúc trên vật sai. Với vật giống hệt: đúng **5**, sai **1**, không chọn **34** trên 40. Các dòng về bộ nhớ chung ở trên đo bằng bản trước khi sửa. [Bài thử](experiments/shared_memory.py), [số liệu](experiments/results/shared_memory_chain.csv) |
+| **Arcuate Body, vật động bên trái và lối trái bị chắn** | Cả hai chế độ nhìn thấy vật ở `front_left` và chọn rẽ phải lúc đầu. Trong lượt thử 15 giây, Arcuate Body có **0 bước chạm rào hoặc tường**, còn DirectionSelector có **3.254 bước vật lý có chạm**. Bài thử Arcuate Body (`experiments/arcuate_avoidance.py`) |
+| **Tách tác động của tích lũy qua thời gian** | Giữ nguyên điểm đầu vào, kết nối giữa các cung và điều kiện khoảng trống. Bản giữ trạng thái rẽ đến **2,4 s** và có **0 bước chạm**. Bản tính cân bằng độc lập từng khung tiến từ **1,4 s** và có **3.292 bước vật lý có chạm**. Trên cùng khung ở **1,4 s**, điểm cung trước/phải là **0,362/0,746** khi giữ trạng thái và **0,828/0,808** khi tắt. |
+| **Phản hồi nhìn theo hướng sắp rẽ** | Giữ tích lũy bật ở cả hai lượt. Phản hồi tạo **13 vùng cắt dẫn hướng** trước lệnh rẽ. Tâm vùng nhìn đang dùng nằm trên vật ở **0/3** khung còn thấy vật, so với **2/3** khi tắt phản hồi. Vùng chú ý theo vật vẫn đúng **2/3** và bộ nhớ còn dấu vết trong **7 khung** ở cả hai lượt. Lệnh đi và số bước chạm rào giống nhau. |
+| **Xác nhận bằng depth khi LiDAR bỏ sót vật thấp** | Có hay không có khối cao **11,5 cm**, cả **360 tia LiDAR** ở tư thế ban đầu giống nhau. Arcuate Body đề xuất rẽ phải ở cả hai lượt. Khi bật xác nhận, depth phát hiện vật ở **0,529 m** trong hành lang nhìn trước và đổi sang trái, với **0** bước chạm so với **3.913** bước chạm vật thấp khi tắt. Bài thử dùng mặt sàn phẳng và đo né va chạm. |
+| **Tới đích sau vật cản thấp** | Cùng sân MuJoCo, đích tọa độ thế giới **(1,30; 0,00) m**, bán kính đến đích **0,18 m**. Cả hai lượt dùng tư thế MuJoCo để quy đổi hướng đích. Tắt xác nhận RGB-D tới đích sau **18,328 s** với **1.429** bước chạm vật thấp. Bật xác nhận tới đích sau **18,938 s** với **0** bước chạm vật cản hoặc tường. |
+
+Các số liệu trên dùng mô hình robot và cảnh thử cụ thể. Chúng ghi nhận kết quả kỹ thuật của các nguyên mẫu. Phần đối chiếu với hệ thần kinh và dáng đi thực của *C. salei* vẫn cần dữ liệu sinh học tương ứng.
+
+Bộ nhớ bỏ dấu vết khi điểm tin cậy xuống dưới **0,22** hoặc mất dấu đủ lâu. Trong bản trước khi có ID, điểm tin cậy vẫn nằm trong **0,948–1,000** ở các khung bám nhầm. Bản hiện tại dùng thêm depth để nhận biết che khuất và lưu riêng các ứng viên cạnh tranh.
+
+## Chạy lại
+
+```bash
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m simulation.autonomous_navigation --seconds 15
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion --attention-memory
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.attention_identity
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.attention_identity --textured
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.attention_identity --crossing
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.attention_identity --long-occlusion
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.random_occlusion --csv experiments/results/random_occlusion.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.lidar_tracking --seed 5000 --csv experiments/results/lidar_tracking.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.lidar_stress --per-cell 0 --turning 0 --csv experiments/results/lidar_decoy.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.lidar_stress --decoy-scenes 0 --csv experiments/results/lidar_drift.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.shared_memory --csv experiments/results/shared_memory.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.shared_memory --seed 21000 --decoy-seed 90000 --csv experiments/results/shared_memory_chain.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.target_selection --csv experiments/results/target_selection.csv
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.arcuate_avoidance
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.arcuate_avoidance --temporal-ablation
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.arcuate_avoidance --gaze-ablation
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.low_obstacle_confirmation
+MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.low_obstacle_confirmation --goal
+arachenv/bin/python -m simulation.octopod --terrain rough --action forward --seconds 8
+arachenv/bin/python -m simulation.octopod --terrain rough --action forward --seconds 8 --no-contact-feedback
+```

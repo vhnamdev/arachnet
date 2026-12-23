@@ -104,6 +104,20 @@ class PrimaryVision(nn.Module):
         )
         return cx, cy, crop_ratio
 
+    @staticmethod
+    def crop_bounds(
+        image_shape: tuple[int, int], cx: float, cy: float, crop_ratio: float
+    ) -> tuple[int, int, int, int]:
+        """Return the pixel bounds used for the foveal crop."""
+        h, w = image_shape
+        crop_w = max(1, int(round(w * crop_ratio)))
+        crop_h = max(1, int(round(h * crop_ratio)))
+        center_x = int(round(cx * (w - 1)))
+        center_y = int(round(cy * (h - 1)))
+        x1 = int(np.clip(center_x - crop_w // 2, 0, max(0, w - crop_w)))
+        y1 = int(np.clip(center_y - crop_h // 2, 0, max(0, h - crop_h)))
+        return x1, y1, min(w, x1 + crop_w), min(h, y1 + crop_h)
+
     def foveate(self, img_bgr: np.ndarray, cx: float, cy: float, crop_ratio: float):
         """
         Create 2 input images using OpenCV:
@@ -112,16 +126,9 @@ class PrimaryVision(nn.Module):
         """
         h, w = img_bgr.shape[:2]
 
-        crop_w = max(1, int(round(w * crop_ratio)))
-        crop_h = max(1, int(round(h * crop_ratio)))
-
         center_x = int(round(cx * (w - 1)))
         center_y = int(round(cy * (h - 1)))
-
-        x1 = int(np.clip(center_x - crop_w // 2, 0, max(0, w - crop_w)))
-        y1 = int(np.clip(center_y - crop_h // 2, 0, max(0, h - crop_h)))
-        x2 = min(w, x1 + crop_w)
-        y2 = min(h, y1 + crop_h)
+        x1, y1, x2, y2 = self.crop_bounds((h, w), cx, cy, crop_ratio)
 
         foveal_bgr = img_bgr[y1:y2, x1:x2]
         foveal_bgr = cv2.resize(
@@ -146,9 +153,15 @@ class PrimaryVision(nn.Module):
         periph_rgb = cv2.cvtColor(periph_bgr, cv2.COLOR_BGR2RGB)
         return foveal_rgb, periph_rgb
 
-    def forward(self, img_bgr: np.ndarray):
+    def forward(
+        self,
+        img_bgr: np.ndarray,
+        *,
+        fovea_hint: tuple[float, float, float] | None = None,
+    ):
         """
         Takes an OpenCV image in BGR format (H, W, 3), uint8.
+        An optional (cx, cy, crop_ratio) hint uses normalized image coordinates.
         Returns:
         - feat: Tensor (1, out_dim)
         - fovea_info: dict containing cx, cy, and crop_ratio
@@ -156,7 +169,13 @@ class PrimaryVision(nn.Module):
 
         device = next(self.parameters()).device
 
-        cx, cy, crop_ratio = self.estimate_fovea(img_bgr)
+        if fovea_hint is None:
+            cx, cy, crop_ratio = self.estimate_fovea(img_bgr)
+        else:
+            cx, cy, crop_ratio = fovea_hint
+            if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0 and 0.0 < crop_ratio <= 1.0):
+                raise ValueError("Expected a normalized fovea center and positive crop ratio")
+            crop_ratio = float(np.clip(crop_ratio, self.min_crop_ratio, self.max_crop_ratio))
 
         foveal_rgb, periph_rgb = self.foveate(img_bgr, cx, cy, crop_ratio)
 

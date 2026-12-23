@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-_DIRECTIONS = (
+LIDAR_DIRECTIONS = (
     "front",
     "front_left",
     "left",
@@ -14,6 +14,12 @@ _DIRECTIONS = (
     "right",
     "front_right",
 )
+
+
+def lidar_sector_index(turns: float | np.ndarray) -> np.int64 | np.ndarray:
+    """Map CCW turns from forward to the nearest LiDAR sector center."""
+    count = len(LIDAR_DIRECTIONS)
+    return np.floor(np.asarray(turns) * count + 0.5).astype(np.int64) % count
 
 
 class CircularConv1dBlock(nn.Module):
@@ -130,14 +136,13 @@ class SecondaryVision(nn.Module):
         valid = self._valid_ranges(ranges)
         offset_turns = (self.forward_offset_beams % self.num_beams) / self.num_beams
         beam_turns = np.flatnonzero(valid) / ranges.size + offset_turns
-        sector_ids = np.floor(beam_turns * len(_DIRECTIONS) + 0.5).astype(int)
-        sector_ids %= len(_DIRECTIONS)
+        sector_ids = lidar_sector_index(beam_turns)
 
-        nearest = np.full(len(_DIRECTIONS), np.inf, dtype=np.float32)
+        nearest = np.full(len(LIDAR_DIRECTIONS), np.inf, dtype=np.float32)
         np.minimum.at(nearest, sector_ids, ranges[valid])
         return {
             direction: float(distance) if np.isfinite(distance) else None
-            for direction, distance in zip(_DIRECTIONS, nearest)
+            for direction, distance in zip(LIDAR_DIRECTIONS, nearest)
         }
 
     def forward(

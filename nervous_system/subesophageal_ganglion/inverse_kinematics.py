@@ -70,3 +70,21 @@ class OctopodIK:
             tibia * np.sin(knee), femur + tibia * np.cos(knee)
         )
         return np.column_stack((joint_yaw, femur_pitch, knee))
+
+    def forward(self, joint_angles_rad: np.ndarray) -> np.ndarray:
+        """Convert eight sets of joint angles into body-frame foot positions."""
+        angles = np.asarray(joint_angles_rad, dtype=float)
+        if angles.shape != self._hip_positions_m.shape or not np.isfinite(angles).all():
+            raise ValueError("Expected three finite joint angles per leg")
+
+        yaw, femur_pitch, knee = angles.T
+        azimuth = self._hip_yaws_rad + yaw
+        tibia_pitch = femur_pitch + knee
+        radial = (
+            self._coxa_m
+            + self._femur_m * np.cos(femur_pitch)
+            + self._tibia_m * np.cos(tibia_pitch)
+        )
+        z = self._femur_m * np.sin(femur_pitch) + self._tibia_m * np.sin(tibia_pitch)
+        relative_feet = np.column_stack((radial * np.cos(azimuth), radial * np.sin(azimuth), z))
+        return self._hip_positions_m + relative_feet
