@@ -15,12 +15,16 @@ from nervous_system.optic_neuroplis.shared_memory import SharedVisionMemory
 FULL_SPEED_M_S = 0.15
 FULL_CLOSING_M_S = 0.30
 FULL_WIDTH_M = 0.60
-FAR_M = 3.0
+# Near and far neurons swap over around the distance where stalking begins.
+NEAR_M = 0.60
+NEAR_EDGE_M = 0.10
 
 _VELOCITY_FRAMES = 8
 _MIN_VELOCITY_FRAMES = 4
 # A surface other than the chosen target is present but does not dominate.
 _OTHER_OBJECT_GAIN = 0.5
+# Index of the distance channel in both regions.
+_DISTANCE = 2
 
 
 @dataclass(frozen=True)
@@ -109,11 +113,13 @@ class SensoryEncoder:
 
     Motion neurons cover the whole circle, like the secondary eyes. Detail neurons cover
     only the camera view and only the chosen target, like the principal eyes. Each region
-    splits evenly into four channels. This code is an engineering choice, not anatomy.
+    splits evenly into four channels, and the distance channel alternates between neurons
+    that answer to near objects and neurons that answer to far ones. This code is an
+    engineering choice, not anatomy.
     """
 
-    MOTION_CHANNELS = ("speed", "closing", "nearness", "width")
-    DETAIL_CHANNELS = ("certainty", "doubt", "nearness", "width")
+    MOTION_CHANNELS = ("speed", "closing", "distance", "width")
+    DETAIL_CHANNELS = ("certainty", "doubt", "distance", "width")
 
     def __init__(self, motion_neurons: int, detail_neurons: int, *, gain: float = 1.5):
         if min(motion_neurons, detail_neurons) < INPUT_CHANNELS:
@@ -127,7 +133,10 @@ class SensoryEncoder:
         """Return each neuron's channel and preferred bearing, and the tuning width."""
         # Tuning stays as wide as in the base brain when more neurons share the range.
         spacing = INPUT_REACH_RAD[region] / min(neurons // INPUT_CHANNELS, 16)
-        return *input_tuning(region, neurons), spacing
+        channel, preferred = input_tuning(region, neurons)
+        # Every second distance neuron is a far neuron, read from an extra last channel.
+        channel[np.flatnonzero(channel == _DISTANCE)[1::2]] = INPUT_CHANNELS
+        return channel, preferred, spacing
 
     def encode(self, percepts: list[ObjectPercept]) -> dict[str, np.ndarray]:
         """Return drive for each sensory region, shaped (2 sides, neurons per side)."""
@@ -148,15 +157,15 @@ class SensoryEncoder:
 
         The fields are those of `ObjectPercept`, with NaN for an unknown width.
         """
-        nearness = np.clip(1.0 - distance_m / FAR_M, 0.0, 1.0)
+        near = 1 / (1 + np.exp((np.asarray(distance_m) - NEAR_M) / NEAR_EDGE_M))
         width = np.nan_to_num(np.clip(width_m / FULL_WIDTH_M, 0.0, 1.0))
         attention = np.where(is_target, 1.0, _OTHER_OBJECT_GAIN) * position_confidence
         motion = np.stack((
             np.clip(speed_m_s / FULL_SPEED_M_S, 0.0, 1.0),
-            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), nearness, width,
+            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), near, width, 1.0 - near,
         ), axis=-1) * attention[..., None]
         watched = np.logical_and(is_target, in_view)
-        detail = np.stack((certainty, 1.0 - certainty, nearness, width), axis=-1)
+        detail = np.stack((certainty, 1.0 - certainty, near, width, 1.0 - near), axis=-1)
         detail = detail * watched[..., None]
         # The strongest object wins a neuron, so several objects cannot add up to one.
         return {

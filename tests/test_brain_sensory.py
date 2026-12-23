@@ -45,6 +45,15 @@ def test_detail_is_silent_for_a_target_outside_the_view():
     assert np.all(drive["detail_input"] == 0)
 
 
+@pytest.mark.parametrize("region", ["motion_input", "detail_input"])
+def test_near_and_far_objects_drive_different_distance_neurons(region):
+    near, far = (_encoder().encode([replace(TARGET, distance_m=d)])[region] for d in (0.3, 1.2))
+    quarter = near.shape[-1] // 4
+    near, far = (drive[:, 2 * quarter:3 * quarter] for drive in (near, far))
+    assert near[:, ::2].max() > 10 * near[:, 1::2].max()
+    assert far[:, 1::2].max() > 10 * far[:, ::2].max()
+
+
 def test_no_object_gives_no_drive_and_larger_brains_keep_the_range():
     assert all(np.all(drive == 0) for drive in _encoder().encode([]).values())
     small, large = _encoder().encode([TARGET]), _encoder(6362, 3181).encode([TARGET])

@@ -1,7 +1,7 @@
 """Compare ArachNet's learning rule with PPO on lessons that build up to hunting.
 
 Both train the same brain in the same number of arena runs, with 8 strength changes per
-batch of runs. Every brain is then scored on arena scenes that no training run has used.
+batch of runs. `training_runs` counts the lesson itself, without earlier lessons and reviews. Every brain is then scored on arena scenes that no training run has used.
 """
 
 import argparse
@@ -20,7 +20,8 @@ from training.trace_rl import TraceRL
 
 
 COPIES = 64
-CHECKPOINTS = (12, 24, 36, 48)
+EARLIER_BATCHES = 48
+CHECKPOINTS = 4
 SCENES = 1000
 
 
@@ -36,6 +37,7 @@ class TimedTraceRL(TraceRL):
 
 # In teaching order. A later lesson starts from a brain trained on all earlier ones.
 LESSONS = {"turn": TurnArena, "near_far": NearFarArena, "hunt": HuntArena}
+TEACHING = ("mixed", "one_by_one")
 METHODS = {
     "arachnet": TraceRL,
     "arachnet_all_regions": lambda brain: TraceRL(brain, judge_regions=False, can_be_bored=False),
@@ -46,28 +48,45 @@ METHODS = {
 }
 
 
-def run(job: tuple[str, str, int, int]) -> list[dict]:
-    lesson, method, seed, scene_seed = job
+def teach(learner, arenas: list, batches: int, teaching: str):
+    """Train on the last arena and yield after each batch.
+
+    With "mixed" teaching, every new batch is followed by one batch of an earlier lesson in turn,
+    because a brain that only practices the newest lesson forgets the others.
+    """
+    *earlier, newest = arenas
+    for batch in range(batches):
+        learner.update(newest, newest.decisions)
+        if teaching == "mixed" and earlier:
+            old = earlier[batch % len(earlier)]
+            learner.update(old, old.decisions)
+        yield batch + 1
+
+
+def run(job: tuple[str, str, int, int, str, int]) -> list[dict]:
+    lesson, method, seed, scene_seed, teaching, batches = job
     torch.set_num_threads(1)
     torch.set_flush_denormal(True)
     torch.manual_seed(seed)
     brain = make_brain(build_connectivity(), seed)
     encoder = make_encoder(brain)
     learner = METHODS[method](brain)
-    for earlier in list(LESSONS)[:list(LESSONS).index(lesson)]:
-        # The same brain and learner go on from everything they learned before.
-        arena = LESSONS[earlier](COPIES, encoder, seed)
-        for _ in range(max(CHECKPOINTS)):
-            learner.update(arena, arena.decisions)
-    arena, rows = LESSONS[lesson](COPIES, encoder, seed), []
-    for batch in range(1, max(CHECKPOINTS) + 1):
-        learner.update(arena, arena.decisions)
-        if batch in CHECKPOINTS:
-            score = evaluate(
-                brain, LESSONS[lesson](SCENES, encoder, scene_seed), arena.decisions)
-            rows.append({"method": method, "seed": seed, "training_runs": batch * COPIES,
-                         "success": round(score["success"], 4),
-                         "reward": round(float(score["reward"]), 3)})
+    names = list(LESSONS)[:list(LESSONS).index(lesson) + 1]
+    arenas = [LESSONS[name](COPIES, encoder, seed) for name in names]
+    # The same brain and learner go through all earlier lessons first.
+    for count in range(1, len(names)):
+        for _ in teach(learner, arenas[:count], EARLIER_BATCHES, teaching):
+            pass
+    rows = []
+    for batch in teach(learner, arenas, batches, teaching):
+        if batch % (batches // CHECKPOINTS) == 0:
+            for name in names:
+                scenes = LESSONS[name](SCENES, encoder, scene_seed)
+                score = evaluate(brain, scenes, scenes.decisions)
+                rows.append({"method": method, "teaching": teaching, "seed": seed,
+                             "training_runs": batch * COPIES, "scored_on": name,
+                             "success": round(score["success"], 4),
+                             "reward": round(float(score["reward"]), 3)})
     return rows
 
 
@@ -75,17 +94,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lesson", choices=LESSONS, default="turn")
     parser.add_argument("--methods", nargs="+", choices=METHODS, default=list(METHODS))
-    parser.add_argument("--seeds", type=int, nargs="+", default=list(range(30, 40)))
+    parser.add_argument("--seeds", type=int, nargs="+", default=list(range(40, 50)))
     parser.add_argument("--scene-seed", type=int, default=999_001)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--teaching", nargs="+", choices=TEACHING, default=["mixed"])
+    parser.add_argument("--batches", type=int, default=48, help="a multiple of 4")
     parser.add_argument("--csv", type=Path)
     args = parser.parse_args()
+    if args.batches < CHECKPOINTS or args.batches % CHECKPOINTS:
+        parser.error("--batches must be a multiple of 4")
     rows = []
     with ProcessPoolExecutor(args.workers) as pool:
-        for result in pool.map(run, product([args.lesson], args.methods, args.seeds, [args.scene_seed])):
+        jobs = product(
+            [args.lesson], args.methods, args.seeds, [args.scene_seed], args.teaching,
+            [args.batches])
+        for result in pool.map(run, jobs):
             rows += result
-            scores = "  ".join(f"{r['training_runs']}: {r['success']:.1%}" for r in result)
-            print(f"{result[0]['method']:<21} seed {result[0]['seed']}  {scores}", flush=True)
+            scores = "  ".join(
+                f"{r['training_runs']} {r['scored_on']}: {r['success']:.1%}" for r in result)
+            print(f"{result[0]['method']:<21} {result[0]['teaching']} seed {result[0]['seed']}  {scores}", flush=True)
     if args.csv:
         with args.csv.open("w", newline="") as file:
             writer = csv.DictWriter(file, rows[0])

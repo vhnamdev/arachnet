@@ -54,7 +54,7 @@ Số nơ-ron từng vùng, hằng số thời gian, tỉ lệ 64/16, luật cộ
 
 ## Nối vision vào não
 
-[Bộ mã hóa](interfaces/sensory.py) đổi từng vật trong bộ nhớ chung thành tín hiệu nơ-ron theo hướng. Vùng chuyển động nhận tốc độ, tốc độ lại gần, độ gần và bề rộng ở mọi hướng. Vùng chi tiết chỉ nhận mục tiêu đang nằm trong khung hình, gồm độ chắc chắn, độ nghi ngờ, độ gần và bề rộng.
+[Bộ mã hóa](interfaces/sensory.py) đổi từng vật trong bộ nhớ chung thành tín hiệu nơ-ron theo hướng. Vùng chuyển động nhận tốc độ, tốc độ lại gần, gần hay xa và bề rộng ở mọi hướng. Vùng chi tiết chỉ nhận mục tiêu đang nằm trong khung hình, gồm độ chắc chắn, độ nghi ngờ, gần hay xa và bề rộng.
 
 [Luật hành động](core/action_rules.py) dùng làm nhãn huấn luyện, xét theo thứ tự từ trên xuống:
 
@@ -77,22 +77,29 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 
 [Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Mức chỉnh chung giảm khi điểm cả lượt lặp lại như thường lệ và tăng lại khi điểm thay đổi. Khi điểm thấp mà cứ lặp lại, não chán: lệnh hiếm được thưởng nhiều hơn và vùng đúng được củng cố mạnh ngang vùng sai. Ngưỡng điểm làm não hài lòng (0,6 mỗi lần chọn lệnh) đặt riêng cho bài này. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
 
-[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–29 với cách đọc lệnh cũ, chấm trên seed 30–39 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
+[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–29 với cách đọc lệnh cũ, chấm trên seed 40–49 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
 
 | Cách | 768 lượt | 1.536 lượt | 3.072 lượt |
 |---|---|---|---|
-| Luật riêng | 98,8 / 94,2 / 74,2% | 95,6 / 92,4 / 67,4% | 99,5 / 96,8 / 85,4% |
-| Luật riêng, không biết chán | 94,5 / 86,4 / 42,1% | 96,0 / 87,9 / 36,4% | 96,4 / 86,8 / 39,8% |
-| Luật riêng, không chấm lỗi vùng và không biết chán | 98,6 / 96,2 / 88,6% | 95,9 / 93,5 / 79,0% | 96,2 / 93,5 / 69,8% |
-| PPO | 65,1 / 65,9 / 31,9% | 98,5 / 88,5 / 44,6% | 99,7 / 90,5 / 43,3% |
+| Luật riêng | 98,2 / 92,2 / 68,3% | 96,6 / 88,3 / 58,4% | 98,1 / 92,9 / 49,0% |
+| Luật riêng, không biết chán | 91,5 / 76,1 / 33,0% | 93,8 / 76,4 / 26,9% | 96,1 / 76,2 / 30,8% |
+| Luật riêng, không chấm lỗi vùng và không biết chán | 96,8 / 93,0 / 69,4% | 94,0 / 92,9 / 82,3% | 96,5 / 91,8 / 68,9% |
+| PPO | 47,1 / 53,6 / 14,6% | 78,0 / 77,7 / 46,0% | 99,7 / 94,3 / 65,7% |
 
-Luật riêng học nhanh hơn ở 768 lượt và ít seed bị kẹt hơn. Ở 3.072 lượt trung vị của hai cách gần như bằng nhau. Mười seed này cũng đã dùng để đo trước khi chia nhóm nơ-ron, và mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
+Luật riêng học nhanh hơn nhiều ở 768 lượt, còn PPO cao hơn một chút ở 3.072 lượt. Phần biết chán giúp ít seed bị kẹt hơn. Chưa thấy phần chấm lỗi vùng giúp thêm. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
 
-**Bài 2, gần thì đứng yên, xa thì đi tới, chưa học được ổn định.** Sau bài 1 và 3.072 lượt bài 2, trên seed 30–39, luật riêng đạt 50,7 / 52,4 / 49,3% và PPO đạt 50,7 / 64,4 / 50,7% (trung vị / trung bình / thấp nhất). Luôn chọn một lệnh đã được khoảng 50%. 3 trong 10 seed PPO đạt trên 85%. [Số liệu](experiments/results/brain_rl_near_far.csv)
+**Bài 2, gần thì đứng yên, xa thì đi tới.** Nơ-ron khoảng cách ở cả hai vùng đầu vào chia đôi: một nửa trả lời vật gần, một nửa trả lời vật xa, đổi vai quanh 0,6 m. Cách chia này là giả định. Mỗi não học bài 1 trước, rồi học 3.072 lượt bài 2. Dạy trộn thì sau mỗi loạt bài 2 có một loạt ôn bài 1. Seed 40–49, trung vị / trung bình / thấp nhất, luôn chọn một lệnh đã được khoảng 50%:
 
-Chênh lệch giữa gần và xa bằng khoảng 30% mức hoạt động ở vùng đầu vào, nhưng chỉ còn khoảng 4 đến 7% ở thể vòng cung và khối chọn hành động trước khi huấn luyện, và gần bằng 0 sau khi PPO học bài 1. Cả hai cách học đều quên một phần bài 1 khi học bài 2.
+| Cách | Cách dạy | Bài gần/xa | Bài quay sau khi học |
+|---|---|---|---|
+| Luật riêng | Trộn | 50,7 / 52,5 / 21,2% | 76,9 / 69,4 / 18,4% |
+| Luật riêng | Từng bài | 57,7 / 67,2 / 49,3% | 22,6 / 39,4 / 12,3% |
+| PPO | Trộn | 50,7 / 57,1 / 0,0% | 98,8 / 77,4 / 17,9% |
+| PPO | Từng bài | 99,2 / 86,3 / 50,7% | 9,9 / 11,2 / 9,0% |
 
-**Bài 3, tiến lại gần rồi đứng rình, chưa học được.** Vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Luật viết tay thành công khoảng 85%. Sau khi học lần lượt cả ba bài (2 seed thử nghiệm), luật riêng đạt 0% và PPO nhiều nhất 5%.
+PPO dạy từng bài học tốt bài gần/xa nhưng quên bài quay. Chưa cách nào giữ được cả hai bài: số seed đạt từ 85% ở cả hai là 2 trong 10 với PPO dạy trộn và 0 với các cách còn lại. Điểm của luật riêng nhảy mạnh giữa các lần chấm. [Số liệu](experiments/results/brain_rl_near_far.csv)
+
+**Bài 3, tiến lại gần rồi đứng rình, chưa học được.** Vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Luật viết tay thành công khoảng 85%. Sau khi học trộn cả ba bài (2 seed thử nghiệm), mức cao nhất trong lúc tập là 19,4% với luật riêng và 7,2% với PPO, cuối buổi là 5,1% và 7,2%.
 
 # Chi tiết
 
