@@ -1,11 +1,11 @@
 # Tiến độ dự án
 
-Cập nhật: 23/12/2026
+Cập nhật: 24/12/2026
 
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so, mới dạy bài quay về phía mục tiêu. Chưa chạy cả vòng trên robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Học được bài quay về phía mục tiêu và bài gần/xa, bài săn mới đạt khoảng 50%. Chưa chạy cả vòng trên robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -73,35 +73,66 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 
 ## Huấn luyện não
 
-[Sân tập 2D](training/arena.py) có một robot và một vật nhỏ ở hướng bất kỳ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi lượt dài 8 giây, mỗi 0,2 giây não chọn một lệnh. Được 1 điểm khi vật nằm trong tầm camera, trừ 0,05 khi đổi lệnh.
+[Sân tập 2D](training/arena.py) có một robot và một vật nhỏ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi 0,2 giây não chọn một lệnh. Có ba bài, dạy lần lượt, và khi học bài mới thì ôn xen kẽ các bài cũ:
 
-[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Mức chỉnh chung giảm khi điểm cả lượt lặp lại như thường lệ và tăng lại khi điểm thay đổi. Khi điểm thấp mà cứ lặp lại, não chán: lệnh hiếm được thưởng nhiều hơn và vùng đúng được củng cố mạnh ngang vùng sai. Ngưỡng điểm làm não hài lòng (0,6 mỗi lần chọn lệnh) đặt riêng cho bài này. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
+1. **Quay:** đưa vật vào tầm camera và giữ ở đó.
+2. **Gần/xa:** vật gần thì đứng yên, vật xa thì đi tới.
+3. **Săn:** tiến lại vật nhỏ đang đi 2 đến 5 cm/s, rồi đứng rình trong vòng 60 cm.
 
-[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–29 với cách đọc lệnh cũ, chấm trên seed 40–49 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
+Phần thưởng và phạt có sáu loại, giống nhau cho mọi cách học: điểm của bài, chạm vào vật, đổi lệnh, quay đúng phía, để mất vật và đứng không khi vật còn xa.
 
-| Cách | 768 lượt | 1.536 lượt | 3.072 lượt |
+[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi × độ tỉnh táo, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn đi ngược bốn bước qua đúng các nơ-ron vừa hoạt động. Lỗi được chấm hai tầng: vùng sai từ 8/10 trở lên bị phạt đủ mức, rồi từng nơ-ron trong vùng bị phạt theo bình phương lỗi của nó. Vùng đúng vẫn được chỉnh bằng 0,3 mức đó. Khi điểm thấp mà cứ lặp lại, não chán và thử nhiều lệnh hiếm hơn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định.
+
+Bản **tự lắng** (`settles=True`, đang là tùy chọn) nhớ riêng điểm thường gặp của từng bài. Bài nào đã tốt thì não chỉnh nhẹ tay ở bài đó.
+
+[Bài so sánh](experiments/brain_rl.py) cho luật riêng và [PPO](training/ppo.py) dạy cùng một não 512 nơ-ron, cùng số lượt chơi, cùng 8 lần chỉnh mỗi 64 lượt và cùng phần thưởng. Tham số chỉnh trên seed 0–9, chấm trên seed não 50–59 và 1.000 cảnh. Các cảnh chấm này cũng đã được dùng khi chọn bản nháp, nên số liệu cho bài báo cần chấm lại trên cảnh mới. Các bảng ghi trung vị / trung bình / thấp nhất của 10 seed.
+
+### Bài quay và bài gần/xa
+
+Sau 12.288 lượt dạy trộn. Cột "Đạt cả hai" là số seed có từ 85% ở cả hai bài sau 3.072 / 6.144 / 9.216 / 12.288 lượt.
+
+| Cách | Bài quay | Bài gần/xa | Đạt cả hai (trên 10) |
 |---|---|---|---|
-| Luật riêng | 98,2 / 92,2 / 68,3% | 96,6 / 88,3 / 58,4% | 98,1 / 92,9 / 49,0% |
-| Luật riêng, không biết chán | 91,5 / 76,1 / 33,0% | 93,8 / 76,4 / 26,9% | 96,1 / 76,2 / 30,8% |
-| Luật riêng, không chấm lỗi vùng và không biết chán | 96,8 / 93,0 / 69,4% | 94,0 / 92,9 / 82,3% | 96,5 / 91,8 / 68,9% |
-| PPO | 47,1 / 53,6 / 14,6% | 78,0 / 77,7 / 46,0% | 99,7 / 94,3 / 65,7% |
+| **Luật riêng, tự lắng** | 98,7 / 97,4 / 88,0% | 99,2 / 98,1 / 93,2% | **7 / 10 / 10 / 10** |
+| Luật riêng | 91,5 / 86,0 / 52,2% | 99,0 / 94,1 / 50,7% | 4 / 6 / 7 / 7 |
+| Luật riêng, không chấm lỗi | 98,0 / 94,6 / 82,1% | 95,9 / 70,6 / 0,0% | 2 / 6 / 5 / 4 |
+| PPO | 98,6 / 87,7 / 10,4% | 100 / 99,4 / 95,6% | 0 / 5 / 8 / 8 |
+| Chưa dạy | 27,1 / 31,1 / 9,4% | 49,3 / 31,1 / 0,0% | 0 |
 
-Luật riêng học nhanh hơn nhiều ở 768 lượt, còn PPO cao hơn một chút ở 3.072 lượt. Phần biết chán giúp ít seed bị kẹt hơn. Chưa thấy phần chấm lỗi vùng giúp thêm. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
+Luật riêng hay tụt điểm vì các bài dùng chung một mức "điểm thường gặp". Đổi bài làm điểm nhảy, não tưởng có chuyện mới nên luôn chỉnh mạnh và làm hỏng bài đã thuộc. Trên 8 seed thử nghiệm, bản tự lắng giảm số lần tụt từ 18 xuống 2. [Số liệu](experiments/results/brain_rl_near_far.csv)
 
-**Bài 2, gần thì đứng yên, xa thì đi tới.** Nơ-ron khoảng cách ở cả hai vùng đầu vào chia đôi: một nửa trả lời vật gần, một nửa trả lời vật xa, đổi vai quanh 0,6 m. Cách chia này là giả định. Mỗi não học bài 1 trước, rồi học 3.072 lượt bài 2. Dạy trộn thì sau mỗi loạt bài 2 có một loạt ôn bài 1. Seed 40–49, trung vị / trung bình / thấp nhất, luôn chọn một lệnh đã được khoảng 50%:
+### Bài săn
 
-| Cách | Cách dạy | Bài gần/xa | Bài quay sau khi học |
+Sau 6.144 lượt cho mỗi bài trước và 12.288 lượt bài săn. Luật viết tay đạt khoảng 76 đến 79% khi đọc khoảng cách nhiễu như não.
+
+| Cách | Bài săn | Bài quay | Bài gần/xa | Còn giữ cả hai bài cũ |
+|---|---|---|---|---|
+| Luật riêng, tự lắng | 47,7 / 46,0 / 29,9% | 99,4 / 98,8 / 96,5% | 98,2 / 98,0 / 94,8% | 10/10 |
+| PPO | 50,4 / 41,1 / 0,0% | 90,9 / 92,0 / 79,9% | 99,7 / 91,0 / 49,1% | 7/10 |
+| Chưa dạy | 0,2 / 1,3 / 0,0% | 27,1 / 31,1 / 9,4% | 49,3 / 31,1 / 0,0% | 0/10 |
+
+Hai cách học ngang nhau ở bài săn: chênh trung bình 4,9 điểm nghiêng về luật riêng, p = 0,52. PPO có 2 seed hỏng (0% và 11%), luật riêng không có seed nào dưới 29%. [Số liệu](experiments/results/brain_rl_hunt.csv)
+
+Phân tích trên 6 não thử nghiệm (seed 0–5), mỗi não 300 đến 1.000 cảnh:
+
+- **Dừng ngay trên vạch 60 cm.** 34 đến 62% số lượt hỏng kết thúc trong khoảng 5 cm quanh vạch. Nới vạch chấm thành 65 cm thì điểm tăng 5 đến 15 điểm.
+- **Không biết lùi.** Vật tự đi vào sát robot mà não không lùi. Nơ-ron "lùi" gần như im hẳn và lệnh lùi được thử dưới 1% số lần. Bỏ lệnh lùi khỏi luật viết tay làm nó mất 10 điểm.
+- **Tín hiệu gần/xa đổi từ từ quanh vạch.** Cho nơ-ron gần/xa đổi vai trong khoảng 4 cm thay vì 10 cm thì trung bình tăng từ 46% lên 52%. 5/6 seed tăng 5 đến 16 điểm, một seed học chậm hẳn và giảm 17 điểm.
+- **Không phải nguyên nhân chính:** bỏ nhiễu khoảng cách (3 seed), làm yếu mạch thể vòng cung (6 seed) và tăng lên 1.024 nơ-ron đều không giúp rõ rệt.
+
+### Nối dây kiểu nhện so với nối dây ngẫu nhiên
+
+Cùng số đường nối, cùng dấu và cùng độ mạnh ban đầu. "Xáo trong vùng" giữ đường nối giữa các vùng và chỉ xáo bên trong. "Xáo toàn não" bỏ cả sơ đồ vùng. Bài quay dạy riêng 3.072 lượt bằng luật riêng, hai bài sau 12.288 lượt bằng bản tự lắng.
+
+| Nối dây | Chỉ dạy bài quay | Gần/xa, đạt cả hai bài | Bài săn |
 |---|---|---|---|
-| Luật riêng | Trộn | 50,7 / 52,5 / 21,2% | 76,9 / 69,4 / 18,4% |
-| Luật riêng | Từng bài | 57,7 / 67,2 / 49,3% | 22,6 / 39,4 / 12,3% |
-| PPO | Trộn | 50,7 / 57,1 / 0,0% | 98,8 / 77,4 / 17,9% |
-| PPO | Từng bài | 99,2 / 86,3 / 50,7% | 9,9 / 11,2 / 9,0% |
+| Kiểu nhện | 96,7 / 96,0 / 90,1% | 10/10 | 47,7 / 46,0 / 29,9% |
+| Xáo trong vùng | 99,5 / 98,9 / 96,0% | 10/10 | 50,4 / 47,8 / 35,4% |
+| Xáo toàn não | 99,5 / 98,5 / 95,9% | 10/10 | 41,4 / 38,6 / 7,0% |
 
-PPO dạy từng bài học tốt bài gần/xa nhưng quên bài quay. Chưa cách nào giữ được cả hai bài: số seed đạt từ 85% ở cả hai là 2 trong 10 với PPO dạy trộn và 0 với các cách còn lại. Điểm của luật riêng nhảy mạnh giữa các lần chấm. [Số liệu](experiments/results/brain_rl_near_far.csv)
+**Chưa chứng minh được nối dây kiểu nhện có ích.** Ở bài quay, nó kém bản xáo trong vùng trên 8/10 seed. Ở bài săn, nó hơn bản xáo toàn não 7,4 điểm (p = 0,20) và ngang bản xáo trong vùng (p = 0,71). [Số liệu bài quay](experiments/results/brain_rl_turning.csv)
 
-**Tập lâu gấp 4** (12.288 lượt bài 2, dạy trộn, 8 seed thử nghiệm 0–7): PPO đạt từ 85% ở cả hai bài trên 6/8 seed, luật riêng 2/8. Trung vị bài gần/xa là 99,2% và 95,5%, bài quay là 98,9% và 87,5%. Vậy PPO chủ yếu thiếu lượt tập, còn luật riêng học bài này thì hỏng bài kia.
-
-**Bài 3, tiến lại gần rồi đứng rình, chưa học được.** Vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Luật viết tay thành công khoảng 85%. Sau khi học trộn cả ba bài (2 seed thử nghiệm), mức cao nhất trong lúc tập là 19,4% với luật riêng và 7,2% với PPO, cuối buổi là 5,1% và 7,2%.
+Lý do thua ở bài quay nằm ở mạch nối giữa các cột của thể vòng cung, đo trên seed 0–9. Độ mạnh của mạch này đặt tay và quá lớn, nên não giữ hướng cũ quá lâu. Khi vật nhảy sang phía bên kia, não mất 1,56 giây mới đổi chiều quay, so với 0,46 giây khi chỉ xáo mạch này. Giữ nguyên cách nối và giảm độ mạnh còn một phần tư thì bài quay lên 99,7 / 99,2 / 96,0%. Bản này chưa đưa vào não và chưa làm bài săn khá hơn.
 
 # Chi tiết
 
@@ -185,7 +216,10 @@ arachenv/bin/python -m pytest tests
 MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.brain_inputs
 arachenv/bin/python -m experiments.brain_learning
 arachenv/bin/python -m experiments.brain_learning --shuffled
-arachenv/bin/python -m experiments.brain_rl --methods arachnet arachnet_never_bored arachnet_all_regions ppo --csv experiments/results/brain_rl_turning.csv
+# Mỗi lệnh ghi một phần của file kết quả: bảng gốc ghép các lượt chạy khác --wiring và --methods.
+arachenv/bin/python -m experiments.brain_rl --wiring spider random_inside random --methods arachnet untrained --csv experiments/results/brain_rl_turning.csv
+arachenv/bin/python -m experiments.brain_rl --lesson near_far --batches 192 --methods arachnet arachnet_settles arachnet_not_judged ppo untrained --csv experiments/results/brain_rl_near_far.csv
+arachenv/bin/python -m experiments.brain_rl --lesson hunt --earlier-batches 96 --batches 192 --wiring spider random_inside random --methods arachnet_settles --csv experiments/results/brain_rl_hunt.csv
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m simulation.autonomous_navigation --seconds 15
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion --attention-memory
