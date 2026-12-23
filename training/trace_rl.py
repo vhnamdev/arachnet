@@ -53,7 +53,7 @@ class TraceRL:
                  changes_per_run: int = 8, message_steps: int = 4,
                  right_share: float = 0.3, judge_neurons: bool = True,
                  curiosity: float = 0.03, adapt_alertness: bool = True,
-                 can_be_bored: bool = True):
+                 can_be_bored: bool = True, settles: bool = False):
         if changes_per_run < 1:
             raise ValueError("Learning needs at least one change per run")
         if message_steps < 1:
@@ -65,6 +65,9 @@ class TraceRL:
         self.lr, self.curiosity = lr, curiosity
         self.adapt_alertness, self.can_be_bored = adapt_alertness, can_be_bored
         self.alertness, self.usual_reward, self.boredom = 1.0, 0.0, 0.0
+        # A brain that settles remembers how each lesson usually goes. It calms down in the
+        # lessons that go well and stays alert in the others.
+        self.settles, self.lessons = settles, {}
         self.target, self.source = brain.synapses.index
         # Sources are smoothed at the speed of their target, so keep one copy per speed.
         self.speeds, self.speed_of = torch.unique(
@@ -128,6 +131,8 @@ class TraceRL:
         smoothed = potential.new_zeros(len(self.speeds), arena.copies, 2, 2 * half)
         bias_smoothed = potential.new_zeros(len(self.speeds))
         speeds = self.speeds[:, None, None, None]
+        if self.settles:
+            self.alertness, self.usual_reward = self.lessons.get(type(arena), (1.0, 0.0))
         run = {name: [] for name in (
             "pushes", "influence", "sources", "constants", "features", "rewards", "kinds")}
         learned, total = 0, 0.0
@@ -173,15 +178,16 @@ class TraceRL:
             run["rewards"].append(reward - curiosity * policy.log_prob(command))
             run["kinds"].append(torch.as_tensor(arena.kinds, dtype=torch.float32))
         self._judge_results(total / decisions, arena.satisfying_reward)
+        self.lessons[type(arena)] = self.alertness, self.usual_reward
         return total
 
     def _judge_results(self, reward: float, satisfying: float) -> None:
         """Compare the finished runs with what runs usually give."""
         shift = min(1.0, abs(reward - self.usual_reward) / _FULL_SHIFT)
         self.usual_reward += 0.2 * (reward - self.usual_reward)
-        self._adjust_alertness(shift)
+        unmet = max(0.0, 1 - self.usual_reward / satisfying)
+        self._adjust_alertness(max(shift, unmet) if self.settles else shift)
         if self.can_be_bored:
-            unmet = max(0.0, 1 - self.usual_reward / satisfying)
             self.boredom = 0.7 * self.boredom + 0.3 * unmet * (1 - shift)
 
     def _adjust_alertness(self, shift: float) -> None:

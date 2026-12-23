@@ -146,6 +146,19 @@ def test_boredom_needs_poor_and_steady_results(brain):
     assert good.boredom < 0.01 < poor.boredom
 
 
+def test_a_settling_brain_calms_down_only_in_the_lesson_that_goes_well(brain):
+    learner = TraceRL(brain, settles=True)
+    for _ in range(40):
+        learner.alertness, learner.usual_reward = learner.lessons.get("good", (1.0, 0.0))
+        learner._judge_results(0.7, 0.6)
+        learner.lessons["good"] = learner.alertness, learner.usual_reward
+        learner.alertness, learner.usual_reward = learner.lessons.get("poor", (1.0, 0.0))
+        learner._judge_results(0.2, 0.6)
+        learner.lessons["poor"] = learner.alertness, learner.usual_reward
+    assert learner.lessons["good"][0] == pytest.approx(0.05)
+    assert learner.lessons["poor"][0] == pytest.approx(1 - 0.2 / 0.6, abs=0.02)
+
+
 def test_every_kind_of_reward_is_reported_and_they_add_up(brain):
     arena = NearFarArena(5, make_encoder(brain), 0)
     arena.starts_near = np.zeros(5, dtype=bool)
