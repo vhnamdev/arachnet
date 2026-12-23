@@ -5,7 +5,7 @@ Cập nhật: 23/12/2026
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Chưa thiết kế. Có nguyên mẫu Arcuate Body để thử nghiệm |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong phần lõi: nơ-ron, dây nối và mạng 512 nơ-ron. Chưa nối với vision và robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,7 +31,20 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Thống nhất thiết kế bộ não: từ mục tiêu vision đưa sang, chọn quay lại nhìn, tiến tới, đứng rình hay tránh.
+Nối đầu ra vision vào hai vùng đầu vào của não. Sau đó đổi nơ-ron đi xuống thành lệnh cho LegController, rồi huấn luyện chọn quay lại nhìn, tiến tới, đứng rình hay tránh.
+
+## Lõi bộ não
+
+| Phần | Nội dung |
+|---|---|
+| [Dây nối](core/connectivity.py) | 6 vùng, 10 đường nối giữa các vùng, mỗi đường ghi rõ có căn cứ ở *C. salei* hay là giả định. Đổi cỡ não bằng `size`. Có bản đối chứng nối ngẫu nhiên |
+| [Nơ-ron](core/neuron.py) | Tín hiệu liên tục từ 0 đến 1, có rò theo thời gian. Hằng số thời gian là siêu tham số chỉnh tay |
+| [Khớp nối](core/synapse.py) | Độ mạnh được huấn luyện, hai nửa trái phải dùng chung |
+| [Mạng](core/network.py) | Ghép các phần trên và chạy theo bước 20 ms |
+
+Bản 512 nơ-ron có **32.040** độ mạnh cần học. Trong [bài thử học](experiments/brain_learning.py), não nhớ bên và loại tín hiệu trong 0,4 giây sau khi tín hiệu tắt. Trên 1.000 mẫu chưa dùng khi học, cả hai seed đạt **100%** (đoán bừa là 12,5%). Mạng nối ngẫu nhiên cũng đạt **100%**, nên bài này chỉ xác nhận code học được, chưa cho thấy lợi ích của cấu trúc nhện. Tín hiệu trong bài là nhân tạo.
+
+Số nơ-ron từng vùng, hằng số thời gian, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
 
 # Chi tiết
 
@@ -111,6 +124,9 @@ Bộ nhớ bỏ dấu vết khi điểm tin cậy xuống dưới **0,22** hoặ
 ## Chạy lại
 
 ```bash
+arachenv/bin/python -m pytest tests/test_brain_core.py
+arachenv/bin/python -m experiments.brain_learning
+arachenv/bin/python -m experiments.brain_learning --shuffled
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m simulation.autonomous_navigation --seconds 15
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion --attention-memory
