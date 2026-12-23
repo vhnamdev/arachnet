@@ -5,7 +5,7 @@ Cập nhật: 23/12/2026
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Chưa huấn luyện nên chưa chạy cả vòng trên robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so, mới dạy bài quay về phía mục tiêu. Chưa chạy cả vòng trên robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,7 +31,7 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Thống nhất cách huấn luyện bằng học tăng cường (RL): thưởng gì, phạt gì và tập ở đâu.
+Giữ cho luật học riêng không quên bài sau khi đã học được, rồi dạy tiếp bài tiến lại gần, đứng rình và tránh.
 
 ## Lõi bộ não
 
@@ -70,6 +70,23 @@ Các ngưỡng là lựa chọn thiết kế, chưa có số liệu của *C. sa
 Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR nhiễu 1 cm, tư thế robot chính xác), sai số trung vị so với giá trị thật là 0,2° về hướng, 4,6 cm về khoảng cách, 0,005 m/s về tốc độ và 2,6 cm về bề rộng. Hành động suy từ số đo trùng với hành động suy từ giá trị thật ở **395/395** khung. Các cảnh này chỉ gặp "tiến tới" và "quay lại nhìn", chưa có cảnh cho "đứng rình" và "tránh". Trạng thái trong khung hình và độ chắc chắn lấy từ vision ở cả hai phía. [Bài đo](experiments/brain_inputs.py)
 
 **Giới hạn:** vật ngoài khung hình mà camera chưa từng thấy và không phải mục tiêu thì chưa được đưa vào não.
+
+## Huấn luyện não
+
+[Sân tập 2D](training/arena.py) có một robot và một vật nhỏ ở hướng bất kỳ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi lượt dài 8 giây, mỗi 0,2 giây não chọn một lệnh. Được 1 điểm khi vật nằm trong tầm camera, trừ 0,05 khi đổi lệnh.
+
+[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
+
+[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Chấm trên 1.000 cảnh mới, 10 seed không dùng khi chỉnh tham số. Số trong bảng là trung vị (thấp nhất) của tỉ lệ giữ vật trong tầm nhìn suốt giây cuối.
+
+| Số lượt chơi | Luật riêng | Luật riêng, không chấm lỗi vùng | PPO |
+|---|---|---|---|
+| 768 | **97,6%** (75,9%) | 94,1% (82,5%) | 34,8% (18,2%) |
+| 1.536 | 92,7% (58,7%) | 95,8% (59,1%) | 89,6% (24,2%) |
+| 2.304 | 94,5% (51,1%) | 94,8% (82,0%) | 98,0% (42,3%) |
+| 3.072 | 97,1% (37,3%) | 87,3% (62,0%) | **99,0%** (55,4%) |
+
+Luật riêng học nhanh hơn, nhưng một số seed kém đi khi tập tiếp. PPO chậm hơn và cuối cùng tốt hơn. Chưa đủ căn cứ để nói chấm lỗi từng vùng giúp ích. [Số liệu](experiments/results/brain_rl_turning.csv)
 
 # Chi tiết
 
@@ -153,6 +170,7 @@ arachenv/bin/python -m pytest tests
 MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.brain_inputs
 arachenv/bin/python -m experiments.brain_learning
 arachenv/bin/python -m experiments.brain_learning --shuffled
+arachenv/bin/python -m experiments.brain_rl --csv experiments/results/brain_rl_turning.csv
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m simulation.autonomous_navigation --seconds 15
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion --attention-memory

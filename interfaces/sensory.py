@@ -131,27 +131,45 @@ class SensoryEncoder:
 
     def encode(self, percepts: list[ObjectPercept]) -> dict[str, np.ndarray]:
         """Return drive for each sensory region, shaped (2 sides, neurons per side)."""
-        motion = np.zeros((2, len(self._motion[0])))
-        detail = np.zeros((2, len(self._detail[0])))
-        for item in percepts:
-            nearness = max(0.0, 1.0 - item.distance_m / FAR_M)
-            width = 0.0 if item.width_m is None else min(item.width_m / FULL_WIDTH_M, 1.0)
-            values = np.array([
-                min(item.speed_m_s / FULL_SPEED_M_S, 1.0),
-                np.clip(item.closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0),
-                nearness, width,
-            ]) * item.position_confidence * (1.0 if item.is_target else _OTHER_OBJECT_GAIN)
-            # The strongest object wins a neuron, so several objects cannot add up to one.
-            np.maximum(motion, self._bumps(self._motion, item.bearing_rad, values), out=motion)
-            if item.is_target and item.in_view:
-                values = np.array([item.certainty, 1.0 - item.certainty, nearness, width])
-                np.maximum(detail, self._bumps(self._detail, item.bearing_rad, values), out=detail)
-        return dict(zip(INPUT_REGIONS, (self.gain * motion, self.gain * detail)))
+        if not percepts:
+            return {name: np.zeros((2, len(layout[0])))
+                    for name, layout in zip(INPUT_REGIONS, (self._motion, self._detail))}
+        fields = {
+            name: np.array([getattr(item, name) for item in percepts], dtype=float)
+            for name in ObjectPercept.__dataclass_fields__
+        }
+        return self.encode_arrays(**fields)
+
+    def encode_arrays(
+        self, *, bearing_rad, distance_m, speed_m_s, closing_m_s, width_m, in_view, certainty,
+        position_confidence, is_target,
+    ) -> dict[str, np.ndarray]:
+        """Encode objects on the last axis, giving (..., 2 sides, neurons per side).
+
+        The fields are those of `ObjectPercept`, with NaN for an unknown width.
+        """
+        nearness = np.clip(1.0 - distance_m / FAR_M, 0.0, 1.0)
+        width = np.nan_to_num(np.clip(width_m / FULL_WIDTH_M, 0.0, 1.0))
+        attention = np.where(is_target, 1.0, _OTHER_OBJECT_GAIN) * position_confidence
+        motion = np.stack((
+            np.clip(speed_m_s / FULL_SPEED_M_S, 0.0, 1.0),
+            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), nearness, width,
+        ), axis=-1) * attention[..., None]
+        watched = np.logical_and(is_target, in_view)
+        detail = np.stack((certainty, 1.0 - certainty, nearness, width), axis=-1)
+        detail = detail * watched[..., None]
+        # The strongest object wins a neuron, so several objects cannot add up to one.
+        return {
+            name: self.gain * self._bumps(layout, np.asarray(bearing_rad), values).max(axis=-3)
+            for name, layout, values in zip(
+                INPUT_REGIONS, (self._motion, self._detail), (motion, detail))
+        }
 
     @staticmethod
-    def _bumps(layout, bearing_rad: float, values: np.ndarray) -> np.ndarray:
+    def _bumps(layout, bearing_rad: np.ndarray, values: np.ndarray) -> np.ndarray:
+        """Return (..., objects, 2 sides, neurons per side)."""
         channel, preferred, spacing = layout
         # The left side prefers positive bearings and the right side their mirror image.
-        difference = np.stack((preferred, -preferred)) - bearing_rad
+        difference = np.stack((preferred, -preferred)) - bearing_rad[..., None, None]
         difference = (difference + math.pi) % math.tau - math.pi
-        return values[channel] * np.exp(-0.5 * (difference / spacing) ** 2)
+        return values[..., None, channel] * np.exp(-0.5 * (difference / spacing) ** 2)

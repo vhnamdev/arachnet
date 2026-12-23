@@ -1,0 +1,83 @@
+"""Run a brain in many arenas at once and choose commands from its descending neurons."""
+
+import numpy as np
+import torch
+
+from core.connectivity import INPUT_REGIONS
+from core.network import BrainNetwork
+from interfaces.motor import MotorDecoder
+from interfaces.sensory import SensoryEncoder
+
+from .arena import DECISION_S
+
+
+BRAIN_STEPS = 5
+# A lower value explores less. Scores are differences between rates of 0 to 1.
+TEMPERATURE = 0.10
+# These regions feed the estimate of future reward. It is a linear readout, as in the
+# simplest models of reward prediction.
+VALUE_REGIONS = ("mushroom_output", "arcuate_body", "action_selection")
+
+
+def make_brain(wiring, seed: int) -> BrainNetwork:
+    return BrainNetwork(wiring, dt=DECISION_S / BRAIN_STEPS, seed=seed)
+
+
+def make_encoder(brain: BrainNetwork) -> SensoryEncoder:
+    return SensoryEncoder(*(brain.input_size(name) for name in INPUT_REGIONS))
+
+
+def as_drive(observation: dict[str, np.ndarray]) -> list[torch.Tensor]:
+    """Return each region's drive as (copies, 2 sides, neurons)."""
+    return [torch.as_tensor(observation[name], dtype=torch.float32) for name in INPUT_REGIONS]
+
+
+def hold(drive: torch.Tensor) -> torch.Tensor:
+    """Repeat one observation for every brain step until the next decision."""
+    return drive[:, None].expand(-1, BRAIN_STEPS, -1, -1)
+
+
+class CommandReadout:
+    """The fixed scores of `MotorDecoder`, for whole batches."""
+
+    def __init__(self, brain: BrainNetwork):
+        region = brain.regions["descending"]
+        self.region = region
+        weights, offsets = MotorDecoder().readout(region.stop - region.start)
+        self.weights = torch.tensor(weights, dtype=torch.float32)
+        self.offsets = torch.tensor(offsets, dtype=torch.float32)
+
+    def logits(self, mean_rates: torch.Tensor) -> torch.Tensor:
+        """Map (..., 2 sides, half size) rates to unnormalized log probabilities."""
+        drives = torch.einsum("csn,...sn->...c", self.weights, mean_rates[..., self.region])
+        return (drives + self.offsets) / TEMPERATURE
+
+
+def value_features(brain: BrainNetwork, mean_rates: torch.Tensor) -> torch.Tensor:
+    """Sum the two sides, since a mirrored scene is worth the same, and add a constant."""
+    both = mean_rates.sum(-2)
+    parts = [both[..., brain.regions[name]] for name in VALUE_REGIONS]
+    return torch.cat((*parts, torch.ones_like(both[..., :1])), dim=-1)
+
+
+@torch.inference_mode()
+def evaluate(brain: BrainNetwork, arena, decisions: int) -> dict[str, float]:
+    """Always take the best-scoring command, without exploring."""
+    readout, potential = CommandReadout(brain), None
+
+    def choose(observation):
+        nonlocal potential
+        rates, potential = brain(*map(hold, as_drive(observation)), potential)
+        return readout.logits(rates.mean(1)).argmax(-1).numpy()
+
+    return measure(arena, decisions, choose)
+
+
+def measure(arena, decisions: int, choose) -> dict[str, float]:
+    """Return the reward per run and how often the last second stays in view."""
+    observation, total, seen = arena.observe(), 0.0, []
+    for _ in range(decisions):
+        observation, reward = arena.step(choose(observation))
+        total += reward.mean()
+        seen.append(arena.in_view)
+    return {"reward": total, "in_view_at_end": float(np.mean(np.all(seen[-5:], axis=0)))}
