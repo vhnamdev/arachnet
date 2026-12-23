@@ -110,7 +110,18 @@ def test_danger_regions_wait_for_a_danger_signal(brain):
 def test_alertness_falls_when_results_repeat_and_returns_when_they_change(brain):
     learner = TraceRL(brain)
     for _ in range(40):
-        learner._adjust_alertness(0.7)
+        learner._judge_results(0.7)
     calm = learner.alertness
-    learner._adjust_alertness(0.3)
+    learner._judge_results(0.3)
     assert calm < 0.1 < learner.alertness
+
+
+def test_boredom_needs_poor_and_steady_results(brain):
+    poor, good = TraceRL(brain), TraceRL(brain)
+    for _ in range(40):
+        poor._judge_results(0.3)
+        good._judge_results(0.7)
+    assert good.boredom < 0.01 < poor.boredom
+    support, worse = torch.tensor([[0.5, -0.5]]), torch.tensor([-1.0])
+    assert torch.allclose(good.region_blame(support, worse), torch.tensor([[1.0, 0.3]]), atol=0.02)
+    assert torch.allclose(poor.region_blame(support, worse), torch.tensor([[1.0, 1.0]]))

@@ -8,7 +8,10 @@ These ingredients replace backpropagation through time:
    a region that was wrong changes fully and a region that was right only slightly.
 4. Alertness. While whole runs keep turning out as usual, every change gets smaller. When
    results shift, for better or worse, changes grow again (Pearce and Hall 1980).
-5. Change = trace x surprise x blame x alertness.
+5. Boredom. When results stay poor and nothing changes, rare commands feel better and
+   regions that were right are strengthened as much as wrong ones are corrected.
+   Otherwise a lucky good try fades before it becomes a habit.
+6. Change = trace x surprise x blame x alertness.
 
 The form follows reward-based e-prop (Bellec et al. 2020), adapted to rate neurons. Two
 surprise signals are kept apart: reward teaches the arcuate body and action selection,
@@ -30,6 +33,10 @@ SIGNALS = ("reward", "danger")
 # A shift of this much reward per decision makes the brain fully alert.
 _FULL_SHIFT = 0.15
 _MIN_ALERTNESS = 0.05
+# Reward per decision that satisfies the brain. It depends on the lesson.
+_SATISFYING_REWARD = 0.6
+_FULL_BOREDOM = 0.15
+_BORED_CURIOSITY = 0.3
 _DANGER_REGIONS = ("mushroom_cells", "mushroom_output")
 
 
@@ -45,7 +52,7 @@ class TraceRL:
                  discount: float = 0.95, trace_decay: float = 0.9,
                  learn_every: int = 5, right_share: float = 0.3,
                  judge_regions: bool = True, curiosity: float = 0.03,
-                 adapt_alertness: bool = True):
+                 adapt_alertness: bool = True, can_be_bored: bool = True):
         if learn_every < 1:
             raise ValueError("Learning needs at least one decision between changes")
         self.brain, self.readout = brain, CommandReadout(brain)
@@ -53,7 +60,8 @@ class TraceRL:
         self.learn_every, self.judge_regions = learn_every, judge_regions
         self.right_share, self.curiosity = right_share, curiosity
         self.lr, self.adapt_alertness = lr, adapt_alertness
-        self.alertness, self.usual_reward = 1.0, 0.0
+        self.can_be_bored = can_be_bored
+        self.alertness, self.usual_reward, self.boredom = 1.0, 0.0, 0.0
         half, regions = brain.half_size, brain.regions
         self.target, self.source = brain.synapses.index
         # Sources are smoothed at the speed of their target, so keep one copy per speed.
@@ -132,7 +140,9 @@ class TraceRL:
         if not self.judge_regions:
             return torch.ones_like(support)
         wrong = -credit.sign()[..., None] * support
-        change = wrong.clamp(min=0) - self.right_share * wrong.clamp(max=0)
+        eager = min(1.0, self.boredom / _FULL_BOREDOM)
+        right_share = self.right_share + (1 - self.right_share) * eager
+        change = wrong.clamp(min=0) - right_share * wrong.clamp(max=0)
         return change / change.amax(-1, keepdim=True).clamp(min=1e-6)
 
     @torch.no_grad()
@@ -147,6 +157,7 @@ class TraceRL:
         speeds = self.speeds[:, None, None, None]
         pushes, sources, constants, features, outcomes, supports = ([] for _ in range(6))
         learned, total = 0, 0.0
+        curiosity = self.curiosity + _BORED_CURIOSITY * self.boredom
 
         for decision in range(decisions + 1):
             motion, detail = as_drive(observation)
@@ -184,17 +195,23 @@ class TraceRL:
             reward = torch.as_tensor(reward, dtype=torch.float32)
             total += reward.mean().item()
             # Rarely chosen commands feel a little better, so no habit locks in early.
-            reward = reward - self.curiosity * policy.log_prob(command)
+            reward = reward - curiosity * policy.log_prob(command)
             outcomes.append(torch.stack((reward, torch.zeros_like(reward)), 1))
-        self._adjust_alertness(total / decisions)
+        self._judge_results(total / decisions)
         return total
 
-    def _adjust_alertness(self, reward: float) -> None:
+    def _judge_results(self, reward: float) -> None:
         """Compare the finished runs with what runs usually give."""
-        if self.adapt_alertness:
-            shift = min(1.0, abs(reward - self.usual_reward) / _FULL_SHIFT)
-            self.alertness = max(_MIN_ALERTNESS, 0.7 * self.alertness + 0.3 * shift)
+        shift = min(1.0, abs(reward - self.usual_reward) / _FULL_SHIFT)
         self.usual_reward += 0.2 * (reward - self.usual_reward)
+        self._adjust_alertness(shift)
+        if self.can_be_bored:
+            unmet = max(0.0, 1 - self.usual_reward / _SATISFYING_REWARD)
+            self.boredom = 0.7 * self.boredom + 0.3 * unmet * (1 - shift)
+
+    def _adjust_alertness(self, shift: float) -> None:
+        if self.adapt_alertness:
+            self.alertness = max(_MIN_ALERTNESS, 0.7 * self.alertness + 0.3 * shift)
 
     def _learn(self, pushes, sources, constants, features, outcomes, supports,
                start: int) -> None:

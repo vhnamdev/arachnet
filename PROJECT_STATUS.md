@@ -31,7 +31,7 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Giúp luật học riêng thoát thói quen đi lùi, rồi dạy tiếp bài tiến lại gần, đứng rình và tránh.
+Dạy tiếp bài tiến lại gần, đứng rình và tránh.
 
 ## Lõi bộ não
 
@@ -75,19 +75,18 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 
 [Sân tập 2D](training/arena.py) có một robot và một vật nhỏ ở hướng bất kỳ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi lượt dài 8 giây, mỗi 0,2 giây não chọn một lệnh. Được 1 điểm khi vật nằm trong tầm camera, trừ 0,05 khi đổi lệnh.
 
-[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Mức chỉnh chung giảm khi điểm cả lượt lặp lại như thường lệ và tăng lại khi điểm thay đổi. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
+[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Mức chỉnh chung giảm khi điểm cả lượt lặp lại như thường lệ và tăng lại khi điểm thay đổi. Khi điểm thấp mà cứ lặp lại, não chán: lệnh hiếm được thưởng nhiều hơn và vùng đúng được củng cố mạnh ngang vùng sai. Ngưỡng điểm làm não hài lòng (0,6 mỗi lần chọn lệnh) đặt riêng cho bài này. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
 
-[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–19, chấm trên seed 20–29 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
+[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–29, chấm trên seed 30–39 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
 
 | Cách | 768 lượt | 1.536 lượt | 3.072 lượt |
 |---|---|---|---|
-| Luật riêng | 84,7 / 79,6 / 36,0% | 98,6 / 81,3 / 36,0% | **99,2** / 85,0 / 35,8% |
-| Luật riêng, mức chỉnh không đổi | 79,4 / 74,8 / 35,9% | 93,4 / 79,3 / 36,3% | 85,5 / 80,7 / 36,3% |
-| Luật riêng, mức chỉnh giảm đều theo thời gian | 92,2 / 80,9 / 36,3% | 96,6 / 81,2 / 36,1% | 92,8 / 80,5 / 36,3% |
-| Luật riêng, không chấm lỗi vùng | 93,6 / 90,2 / 53,3% | 95,4 / 93,2 / 79,7% | 95,9 / **93,7** / **80,0%** |
-| PPO | 26,9 / 33,4 / 19,1% | 66,5 / 63,5 / 29,4% | 99,0 / 90,3 / 45,4% |
+| Luật riêng | **97,0 / 95,8 / 87,1%** | 93,7 / 88,9 / 58,6% | 93,7 / **92,5** / **80,6%** |
+| Luật riêng, không biết chán | 97,2 / 94,7 / 82,9% | 90,5 / 86,0 / 38,2% | 93,3 / 88,0 / 47,5% |
+| Luật riêng, không chấm lỗi vùng và không biết chán | 96,9 / 95,7 / 83,6% | 91,5 / 87,7 / 66,9% | 96,4 / 89,9 / 42,9% |
+| PPO | 22,6 / 28,4 / 13,5% | 48,6 / 52,4 / 22,1% | **98,1** / 86,0 / 36,7% |
 
-Ở seed 28 và 29, luật riêng kẹt với thói quen đi lùi mãi. Bản không chấm lỗi vùng không kẹt ở hai seed này. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
+Trên seed 28 và 29, là hai seed từng kẹt với thói quen đi lùi, bản biết chán thoát được, còn chỉ tăng tò mò thì chưa đủ. Luật riêng đạt gần mức tốt nhất ngay ở 768 lượt và sau đó một số seed còn dao động. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
 
 # Chi tiết
 
@@ -171,7 +170,7 @@ arachenv/bin/python -m pytest tests
 MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.brain_inputs
 arachenv/bin/python -m experiments.brain_learning
 arachenv/bin/python -m experiments.brain_learning --shuffled
-arachenv/bin/python -m experiments.brain_rl --csv experiments/results/brain_rl_turning.csv
+arachenv/bin/python -m experiments.brain_rl --methods arachnet arachnet_never_bored arachnet_all_regions ppo --csv experiments/results/brain_rl_turning.csv
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m simulation.autonomous_navigation --seconds 15
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m experiments.motion_occlusion --attention-memory
