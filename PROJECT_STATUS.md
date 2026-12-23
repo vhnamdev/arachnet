@@ -90,6 +90,8 @@ Trên seed 28 và 29, là hai seed từng kẹt với thói quen đi lùi, bản
 
 **Bài 2, tiến lại gần rồi đứng rình, chưa học được.** Trong [sân tập bài 2](training/arena.py), vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Mỗi lượt 16 giây, điểm cao nhất khi đứng yên trong khoảng 32 đến 60 cm. Luật viết tay thành công khoảng 85%. Sau 2.048 lượt tập tiếp từ bài 1 (2 seed), cả luật riêng và PPO biết tiến lại gần nhưng không đứng lại, thành công 0%. Các phép thử này còn ít và chưa phải kết quả cuối.
 
+**Bài nhỏ "gần thì đứng yên, xa thì đi tới"** (`NearFarArena`, 2 seed, 6.144 lượt tập tiếp từ bài 1): PPO chọn đúng 99 đến 100% khi ở gần và 83 đến 88% khi ở xa. Luật riêng luôn chọn đứng yên. Tín hiệu gần hay xa vẫn tới được các nơ-ron đi xuống lúc bắt đầu, nhưng khi tập thì các nơ-ron này im dần. Lệnh đứng lại hiện chỉ là "không nơ-ron nào ra lệnh", nên học đứng lại đồng nghĩa với làm im nơ-ron.
+
 # Chi tiết
 
 File ghi bằng `chữ thế này` thay cho liên kết là file chưa đưa vào git. Bảng kết quả xếp theo quá trình phát triển, nên dòng cũ có thể mô tả bản đã được thay thế.

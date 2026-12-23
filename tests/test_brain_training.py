@@ -6,7 +6,7 @@ import torch
 
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS, MotorDecoder
-from training.arena import HALF_VIEW_RAD, TURN_RAD_S, DECISION_S, HuntArena, TurnArena
+from training.arena import HALF_VIEW_RAD, TURN_RAD_S, DECISION_S, HuntArena, NearFarArena, TurnArena
 from training.policy import TEMPERATURE, CommandReadout, make_brain, make_encoder, measure
 from training.ppo import PPO
 from training.trace_rl import TraceRL
@@ -138,3 +138,12 @@ def test_hunting_pays_for_waiting_nearby_but_not_for_touching(brain):
 def test_the_hand_written_rule_hunts(brain):
     arena = HuntArena(200, make_encoder(brain), 3)
     assert measure(arena, arena.decisions, lambda _: arena.rule())["success"] > 0.75
+
+
+def test_near_and_far_runs_want_different_commands(brain):
+    arena = NearFarArena(200, make_encoder(brain), 0)
+    near = arena.starts_near.copy()
+    assert near.any() and not near.all() and arena.in_view.all()
+    _, reward = arena.step(np.full(200, COMMANDS.index("stop")))
+    assert (reward[near] == 1).all() and (reward[~near] == 0).all()
+    assert measure(arena, arena.decisions - 1, lambda _: arena.rule())["success"] > 0.99

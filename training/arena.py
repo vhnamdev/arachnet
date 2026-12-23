@@ -133,6 +133,45 @@ class TurnArena(Arena):
         return np.where(seen, COMMANDS.index("stop"), side)
 
 
+class NearFarArena(Arena):
+    """Between lessons 1 and 2: stand still when the object is near, walk up when it is far.
+
+    The object is already in front, and no run crosses from far to near, so each run asks
+    for one of the two answers. Both answers pay the same.
+    """
+
+    decisions = 16
+    steady = 0.8
+    satisfying_reward = 0.80
+    distance_m = (1.1, 1.6)
+    speed_m_s = (0.0, 0.03)
+
+    _NEAR_START_M = (0.42, 0.52)
+    _BEARING_RAD = math.radians(20)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        super().reset()
+        bearing = self._rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, self.copies)
+        self.starts_near = self._rng.random(self.copies) < 0.5
+        close = self._rng.uniform(*self._NEAR_START_M, self.copies)
+        distance = np.where(self.starts_near, close, self.distance)
+        self.position = distance[:, None] * _unit(bearing)
+        return self.observe()
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        wanted = np.where(self.starts_near, COMMANDS.index("stop"), COMMANDS.index("forward"))
+        self._right = command == wanted
+        return np.where(self.distance <= _TOUCH_M, -_TOUCH_COST, self._right)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return self._right
+
+    def rule(self) -> np.ndarray:
+        return np.where(
+            self.distance < NEAR_M, COMMANDS.index("stop"), COMMANDS.index("forward"))
+
+
 class HuntArena(Arena):
     """Lesson 2: walk up to a small moving object, then stand still within reach of it.
 
