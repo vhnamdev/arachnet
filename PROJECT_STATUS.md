@@ -99,6 +99,8 @@ Luật riêng học nhanh hơn nhiều ở 768 lượt, còn PPO cao hơn một 
 
 PPO dạy từng bài học tốt bài gần/xa nhưng quên bài quay. Chưa cách nào giữ được cả hai bài: số seed đạt từ 85% ở cả hai là 2 trong 10 với PPO dạy trộn và 0 với các cách còn lại. Điểm của luật riêng nhảy mạnh giữa các lần chấm. [Số liệu](experiments/results/brain_rl_near_far.csv)
 
+**Tập lâu gấp 4** (12.288 lượt bài 2, dạy trộn, 8 seed thử nghiệm 0–7): PPO đạt từ 85% ở cả hai bài trên 6/8 seed, luật riêng 2/8. Trung vị bài gần/xa là 99,2% và 95,5%, bài quay là 98,9% và 87,5%. Vậy PPO chủ yếu thiếu lượt tập, còn luật riêng học bài này thì hỏng bài kia.
+
 **Bài 3, tiến lại gần rồi đứng rình, chưa học được.** Vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Luật viết tay thành công khoảng 85%. Sau khi học trộn cả ba bài (2 seed thử nghiệm), mức cao nhất trong lúc tập là 19,4% với luật riêng và 7,2% với PPO, cuối buổi là 5,1% và 7,2%.
 
 # Chi tiết
