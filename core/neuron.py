@@ -8,11 +8,12 @@ from torch import nn
 
 
 # Time constants are hand-set hyperparameters, not measurements from spiders.
-# The mushroom body reacts quickly and the arcuate body holds a direction for longer.
+# The mushroom bodies react quickly and the arcuate body holds a direction for longer.
 TIME_CONSTANTS_S = {
     "motion_input": 0.02,
     "detail_input": 0.02,
-    "mushroom_body": 0.04,
+    "mushroom_cells": 0.02,
+    "mushroom_output": 0.04,
     "arcuate_body": 0.20,
     "action_selection": 0.10,
     "descending": 0.04,

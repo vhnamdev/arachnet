@@ -5,7 +5,7 @@ Cập nhật: 23/12/2026
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong phần lõi 512 nơ-ron và phần nối vision vào não. Chưa huấn luyện theo hành động và chưa nối với robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Chưa huấn luyện nên chưa chạy cả vòng trên robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,20 +31,26 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Chốt cấu trúc bên trong thể nấm và thể vòng cung. Sau đó đổi nơ-ron đi xuống thành lệnh cho LegController, rồi huấn luyện chọn quay lại nhìn, tiến tới, đứng rình hay tránh.
+Thống nhất cách huấn luyện bằng học tăng cường (RL): thưởng gì, phạt gì và tập ở đâu.
 
 ## Lõi bộ não
 
 | Phần | Nội dung |
 |---|---|
-| [Dây nối](core/connectivity.py) | 6 vùng, 10 đường nối giữa các vùng, mỗi đường ghi rõ có căn cứ ở *C. salei* hay là giả định. Đổi cỡ não bằng `size`. Có bản đối chứng nối ngẫu nhiên |
+| [Dây nối](core/connectivity.py) | 7 vùng, 11 đường nối giữa và trong các vùng, mỗi đường ghi rõ có căn cứ ở *C. salei* hay là giả định. Đổi cỡ não bằng `size`. Có bản đối chứng nối ngẫu nhiên |
 | [Nơ-ron](core/neuron.py) | Tín hiệu liên tục từ 0 đến 1, có rò theo thời gian. Hằng số thời gian là siêu tham số chỉnh tay |
 | [Khớp nối](core/synapse.py) | Độ mạnh được huấn luyện, hai nửa trái phải dùng chung |
 | [Mạng](core/network.py) | Ghép các phần trên và chạy theo bước 20 ms |
 
-Bản 512 nơ-ron có **32.040** độ mạnh cần học. Trong [bài thử học](experiments/brain_learning.py), não nhớ bên và loại tín hiệu trong 0,4 giây sau khi tín hiệu tắt. Trên 1.000 mẫu chưa dùng khi học, cả hai seed đạt **100%** (đoán bừa là 12,5%). Mạng nối ngẫu nhiên cũng đạt **100%**, nên bài này chỉ xác nhận code học được, chưa cho thấy lợi ích của cấu trúc nhện. Tín hiệu trong bài là nhân tạo.
+**Thể nấm:** mỗi bên có 64 tế bào nhỏ gom vào 16 nơ-ron đầu ra. Chỉ nhóm đầu ra nối sang vùng khác và sang bên kia.
 
-Số nơ-ron từng vùng, hằng số thời gian, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
+**Thể vòng cung:** 16 cột, mỗi cột canh một hướng 22,5°. Tín hiệu đi vào đúng cột theo hướng. Cột cùng hướng và cột sát bên kích thích, các cột còn lại ức chế. Dấu cộng trừ cố định, độ mạnh được huấn luyện. Trước khi huấn luyện, vùng này giữ một hướng ít nhất 2 giây sau khi tín hiệu tắt, chọn hướng mạnh hơn khi có hai tín hiệu, và chuyển sang hướng mới trong 2 giây. Chưa kiểm tra xem khả năng này còn giữ được sau khi huấn luyện.
+
+**Đầu ra:** [bộ giải mã](interfaces/motor.py) so nơ-ron đi xuống ở hai bên. Mạnh đều thì tiến, lệch bên nào rẽ bên đó, yếu cả hai thì dừng. 2 trong 8 nơ-ron mỗi bên dành cho lùi. Trong MuJoCo, robot tiến, lùi, rẽ trái và rẽ phải đúng theo mức hoạt động đặt sẵn.
+
+Bản 512 nơ-ron có **13.736** độ mạnh cần học. [Bài thử học](experiments/brain_learning.py) dùng tín hiệu nhân tạo, yêu cầu nhớ bên và loại tín hiệu 0,4 giây sau khi tắt. Trên 1.000 mẫu mới, cấu trúc nhện đạt **100%** và **100%** ở seed 0 và 1, nối ngẫu nhiên đạt **100%** và **77,1%** (đoán bừa 12,5%). Hai seed là quá ít để kết luận cấu trúc nào tốt hơn.
+
+Số nơ-ron từng vùng, hằng số thời gian, tỉ lệ 64/16, luật cột gần và xa, cách mã hóa đầu ra, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
 
 ## Nối vision vào não
 

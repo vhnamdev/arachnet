@@ -32,7 +32,9 @@ class MirroredSynapses(nn.Module):
         inputs = np.bincount(target, minlength=self.shape[0])[target]
         scale = torch.from_numpy(gain / np.sqrt(inputs)).float()
         generator = torch.Generator().manual_seed(seed)
-        self.strength = nn.Parameter(torch.randn(len(target), generator=generator) * scale)
+        drawn = torch.randn(len(target), generator=generator) * scale
+        initial = torch.from_numpy(wiring.initial[order]).float()
+        self.strength = nn.Parameter(torch.where(initial.isnan(), drawn, initial))
 
     @property
     def weight(self) -> torch.Tensor:

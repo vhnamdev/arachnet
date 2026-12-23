@@ -6,6 +6,7 @@ same side as its target, and an index of `half_size` or more is on the opposite 
 """
 
 from dataclasses import dataclass, replace
+import math
 from typing import Literal
 
 import numpy as np
@@ -23,12 +24,29 @@ Evidence = Literal["c_salei", "assumed"]
 _BASE_COUNTS = {
     "motion_input": 128,
     "detail_input": 64,
-    "mushroom_body": 160,
+    # Many small cells converge on a few large output neurons. The 4:1 ratio is assumed.
+    "mushroom_cells": 128,
+    "mushroom_output": 32,
     "arcuate_body": 96,
     "action_selection": 48,
     "descending": 16,
 }
 INPUT_REGIONS = ("motion_input", "detail_input")
+
+# Bearings covered by one side of each sensory region. Motion covers half the circle and
+# detail covers half the view of the robot's camera.
+INPUT_REACH_RAD = {"motion_input": math.pi, "detail_input": math.radians(38)}
+INPUT_CHANNELS = 4
+
+# Starting strengths between arcuate columns by the angle between their bearings: a
+# narrow excitatory hill on constant inhibition, as in models of the fly heading circuit.
+# No measurement of this kind was found for spiders.
+_COLUMN_EXCITATION = 1.25
+_COLUMN_WIDTH_RAD = math.radians(28)
+_COLUMN_INHIBITION = 0.42
+# Drive into a column when all its inputs are fully active. Strong enough that a new
+# target can move the hill within about a second.
+_COLUMN_INPUT = 4.0
 
 
 @dataclass(frozen=True)
@@ -41,16 +59,18 @@ class Link:
 
 LINKS = (
     # Secondary-eye pathway and its large output neurons (Strausfeld and Barth 1993).
-    Link("motion_input", "mushroom_body", "c_salei"),
-    Link("mushroom_body", "descending", "c_salei"),
-    # The two bodies are joined by a bridge (Babu and Barth 1984). Recurrence within
-    # one body is assumed.
-    Link("mushroom_body", "mushroom_body", "c_salei", crosses_midline=True),
+    Link("motion_input", "mushroom_cells", "c_salei"),
+    Link("mushroom_output", "descending", "c_salei"),
+    # The abstracts name both cell types but not the contact between them.
+    Link("mushroom_cells", "mushroom_output", "assumed"),
+    # A bridge joins the two bodies (Babu and Barth 1984). That it carries output
+    # neurons, and that they also contact their own side, is assumed.
+    Link("mushroom_output", "mushroom_output", "c_salei", crosses_midline=True),
     # Principal-eye pathway to the columnar central body (Strausfeld et al. 1993).
     Link("detail_input", "arcuate_body", "c_salei"),
     Link("motion_input", "arcuate_body", "assumed"),
     Link("arcuate_body", "arcuate_body", "assumed", crosses_midline=True),
-    Link("mushroom_body", "action_selection", "assumed"),
+    Link("mushroom_output", "action_selection", "assumed"),
     Link("arcuate_body", "action_selection", "assumed"),
     Link("action_selection", "action_selection", "assumed", crosses_midline=True),
     Link("action_selection", "descending", "assumed"),
@@ -59,12 +79,17 @@ LINKS = (
 
 @dataclass(frozen=True)
 class Connectivity:
-    """Connections onto one half. `sign` is +1, -1, or 0 where training may choose."""
+    """Connections onto one half.
+
+    `sign` is +1, -1, or 0 where training may choose. `initial` is the starting strength,
+    or NaN where it is drawn at random.
+    """
 
     regions: dict[str, slice]
     target: np.ndarray
     source: np.ndarray
     sign: np.ndarray
+    initial: np.ndarray
 
     @property
     def half_size(self) -> int:
@@ -75,7 +100,7 @@ class Connectivity:
         return 2 * self.half_size
 
     def shuffled(self, seed: int) -> "Connectivity":
-        """Draw new sources from the whole brain, keeping each neuron's input count and signs."""
+        """Draw new sources from the whole brain, keeping everything else about each input."""
         rng = np.random.default_rng(seed)
         source = np.empty_like(self.source)
         starts = np.flatnonzero(np.diff(self.target, prepend=-1))
@@ -97,7 +122,7 @@ def region_counts(size: int) -> dict[str, int]:
         for name, count in _BASE_COUNTS.items()
     }
     # The largest region absorbs the rounding.
-    counts["mushroom_body"] += size - sum(counts.values())
+    counts["mushroom_cells"] += size - sum(counts.values())
     return counts
 
 
@@ -124,6 +149,8 @@ def build_connectivity(
                 if link.crosses_midline:
                     pool = np.concatenate((pool, pool + half))
                 pool = pool[pool != target]
+                if name == "arcuate_body" and link.source in INPUT_REGIONS:
+                    pool = _inputs_to_column(regions, link.source, target)
                 if inputs_per_neuron is not None:
                     # Every allowed route gets an equal share, however small its source is.
                     share = min(len(pool), max(1, inputs_per_neuron // len(incoming)))
@@ -133,7 +160,64 @@ def build_connectivity(
                 sources.append(np.concatenate(pools))
                 targets.append(np.full(len(sources[-1]), target))
     target, source = np.concatenate(targets), np.concatenate(sources)
-    return Connectivity(regions, target, source, _action_signs(regions, target, source, half))
+    sign = _action_signs(regions, target, source, half)
+    initial = np.full(len(target), np.nan)
+    _wire_columns(regions, target, source, half, sign, initial)
+    return Connectivity(regions, target, source, sign, initial)
+
+
+def input_tuning(region: str, neurons: int) -> tuple[np.ndarray, np.ndarray]:
+    """Return the channel and preferred bearing of each input neuron on one side."""
+    place = (np.arange(neurons) + 0.5) * INPUT_CHANNELS / neurons
+    channel = place.astype(int)
+    return channel, (place - channel) * INPUT_REACH_RAD[region]
+
+
+def arcuate_columns(neurons: int) -> np.ndarray:
+    """Return the column of each arcuate neuron on one side, 0 in front and 7 behind.
+
+    Neurons are ordered by layer, then column. The layers share one connection rule
+    because no difference in their function was found.
+    """
+    per_side = ARCUATE_COLUMNS // 2
+    return np.arange(neurons) * ARCUATE_LAYERS * per_side // neurons % per_side
+
+
+def _inputs_to_column(regions, source: str, target: int) -> np.ndarray:
+    """Return the input neurons whose preferred bearing lies in the target's column."""
+    arcuate, inputs = regions["arcuate_body"], regions[source]
+    column = arcuate_columns(arcuate.stop - arcuate.start)[target - arcuate.start]
+    _, bearing = input_tuning(source, inputs.stop - inputs.start)
+    sector = math.tau / ARCUATE_COLUMNS
+    return inputs.start + np.flatnonzero((bearing / sector).astype(int) == column)
+
+
+def _wire_columns(regions, target, source, half, sign, initial) -> None:
+    """Near columns excite each other and far ones inhibit. Inputs excite their column."""
+    region = regions["arcuate_body"]
+    columns = arcuate_columns(region.stop - region.start)
+    sector = math.tau / ARCUATE_COLUMNS
+    local = source % half
+    onto = (target >= region.start) & (target < region.stop)
+    inside = onto & (local >= region.start) & (local < region.stop)
+    # Bearings are positive on the left, which is the side of every target here.
+    to_bearing = (columns[target[inside] - region.start] + 0.5) * sector
+    from_bearing = (columns[local[inside] - region.start] + 0.5) * sector
+    from_bearing = np.where(source[inside] < half, from_bearing, -from_bearing)
+    apart = np.abs((to_bearing - from_bearing + math.pi) % math.tau - math.pi)
+    profile = _COLUMN_EXCITATION * np.exp(-0.5 * (apart / _COLUMN_WIDTH_RAD) ** 2)
+    profile -= _COLUMN_INHIBITION
+    sources_per_column = np.bincount(target[inside], minlength=half) / ARCUATE_COLUMNS
+    initial[inside] = profile / sources_per_column[target[inside]]
+    sign[inside] = np.where(apart < 1.5 * sector, 1, -1)
+
+    # Each sensory region is averaged by itself, so silent detail cannot dilute motion.
+    for name in INPUT_REGIONS:
+        inputs = regions[name]
+        entering = onto & (source >= inputs.start) & (source < inputs.stop)
+        matching = np.bincount(target[entering], minlength=half)
+        initial[entering] = _COLUMN_INPUT / matching[target[entering]]
+        sign[entering] = 1
 
 
 def _action_signs(regions, target, source, half) -> np.ndarray:

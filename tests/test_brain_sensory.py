@@ -21,7 +21,7 @@ TARGET = ObjectPercept(
 
 
 def _encoder(motion=64, detail=32):
-    return SensoryEncoder(motion, detail, half_view_rad=math.radians(30))
+    return SensoryEncoder(motion, detail)
 
 
 def test_mirrored_object_gives_mirrored_drive():
@@ -101,4 +101,4 @@ def test_encoded_drive_runs_through_the_brain():
                       for name in ("motion_input", "detail_input"))
     rates, _ = net(motion, detail)
     assert torch.all(rates.isfinite())
-    assert rates[0, -1, 0, net.regions["mushroom_body"]].max() > 0
+    assert rates[0, -1, 0, net.regions["mushroom_cells"]].max() > 0

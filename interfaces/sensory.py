@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from core.connectivity import INPUT_REGIONS
+from core.connectivity import INPUT_CHANNELS, INPUT_REACH_RAD, INPUT_REGIONS, input_tuning
 from nervous_system.arcuate_body.spatial_projection import BodyCamera
 from nervous_system.optic_neuroplis.motion_detector import CameraView
 from nervous_system.optic_neuroplis.shared_memory import SharedVisionMemory
@@ -115,24 +115,19 @@ class SensoryEncoder:
     MOTION_CHANNELS = ("speed", "closing", "nearness", "width")
     DETAIL_CHANNELS = ("certainty", "doubt", "nearness", "width")
 
-    def __init__(self, motion_neurons: int, detail_neurons: int, *, half_view_rad: float,
-                 gain: float = 1.5):
-        if min(motion_neurons, detail_neurons) < 4:
+    def __init__(self, motion_neurons: int, detail_neurons: int, *, gain: float = 1.5):
+        if min(motion_neurons, detail_neurons) < INPUT_CHANNELS:
             raise ValueError("Each region needs at least one neuron per channel")
-        if not 0 < half_view_rad <= math.pi:
-            raise ValueError("half_view_rad must be in (0, pi]")
         self.gain = gain
-        self._motion = self._layout(motion_neurons, math.pi)
-        self._detail = self._layout(detail_neurons, half_view_rad)
+        self._motion = self._layout("motion_input", motion_neurons)
+        self._detail = self._layout("detail_input", detail_neurons)
 
     @staticmethod
-    def _layout(neurons: int, reach_rad: float) -> tuple[np.ndarray, np.ndarray, float]:
+    def _layout(region: str, neurons: int) -> tuple[np.ndarray, np.ndarray, float]:
         """Return each neuron's channel and preferred bearing, and the tuning width."""
-        place = (np.arange(neurons) + 0.5) * 4 / neurons
-        channel = place.astype(int)
         # Tuning stays as wide as in the base brain when more neurons share the range.
-        spacing = reach_rad / min(neurons // 4, 16)
-        return channel, (place - channel) * reach_rad, spacing
+        spacing = INPUT_REACH_RAD[region] / min(neurons // INPUT_CHANNELS, 16)
+        return *input_tuning(region, neurons), spacing
 
     def encode(self, percepts: list[ObjectPercept]) -> dict[str, np.ndarray]:
         """Return drive for each sensory region, shaped (2 sides, neurons per side)."""

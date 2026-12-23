@@ -2,7 +2,9 @@ import numpy as np
 import pytest
 import torch
 
-from core.connectivity import ACTIONS, LINKS, build_connectivity, region_counts
+from core.connectivity import (
+    ACTIONS, INPUT_REGIONS, LINKS, arcuate_columns, build_connectivity, region_counts,
+)
 from core.network import BrainNetwork
 from core.synapse import MirroredSynapses
 
@@ -17,7 +19,7 @@ def _region_of(wiring, index):
 def _drive(net, *, batch=1, steps=10, seed=0):
     generator = torch.Generator().manual_seed(seed)
     return [torch.rand(batch, steps, 2, net.input_size(name), generator=generator)
-            for name in ("motion_input", "detail_input")]
+            for name in INPUT_REGIONS]
 
 
 @pytest.mark.parametrize("size", [256, 512, 1024, 5090, 50_900])
@@ -55,6 +57,7 @@ def test_shuffled_control_changes_sources_only():
     control = wiring.shuffled(3)
     np.testing.assert_array_equal(control.target, wiring.target)
     np.testing.assert_array_equal(control.sign, wiring.sign)
+    np.testing.assert_array_equal(control.initial, wiring.initial)
     assert not np.any(control.source == control.target)
     pairs = np.stack((control.target, control.source), axis=1)
     assert len(np.unique(pairs, axis=0)) == len(pairs)
@@ -94,13 +97,75 @@ def test_run_can_continue_from_its_potential():
     torch.testing.assert_close(torch.cat((first, second), dim=1), whole)
 
 
-def test_fast_path_reaches_descending_neurons_before_a_choice_can():
+def test_fast_path_works_without_arcuate_body_or_action_choice():
     net = BrainNetwork()
-    motion, detail = _drive(net, steps=4)
-    descending = net(motion, detail)[0][0, ..., net.regions["descending"]].amax((1, 2))
-    # Input, mushroom body, descending: the third step. Any choice needs a fourth.
-    assert torch.all(descending[:2] == 0)
-    assert descending[2] > 0
+    index = net.synapses.index
+    choice, arcuate = net.regions["action_selection"], net.regions["arcuate_body"]
+    with torch.no_grad():
+        for region in (choice, arcuate):
+            net.synapses.strength[(index[0] >= region.start) & (index[0] < region.stop)] = 0
+    motion, detail = _drive(net, steps=5)
+    rates = net(motion, detail)[0][0]
+    assert torch.all(rates[..., choice] == 0) and torch.all(rates[..., arcuate] == 0)
+    descending = rates[..., net.regions["descending"]].amax((1, 2))
+    # Input, small cells, output neurons, descending: the fourth step.
+    assert torch.all(descending[:3] == 0)
+    assert descending[3] > 0
+
+
+def _column_rates(net, rates):
+    """Return mean activity around the circle, from behind on the right to behind on the left."""
+    region = net.regions["arcuate_body"]
+    columns = torch.tensor(arcuate_columns(region.stop - region.start))
+    sides = [[side[region][columns == c].mean().item() for c in range(8)] for side in rates]
+    return np.array(sides[1][::-1] + sides[0])
+
+
+def _column_drive(net, columns, *, steps, strength=1.0):
+    """Drive motion neurons tuned to given columns of the left side, or -1 - c on the right."""
+    count = net.input_size("motion_input")
+    motion = torch.zeros(1, steps, 2, count)
+    places = (torch.arange(count) + 0.5) * 4 / count % 1 * 8
+    for column, scale in columns.items():
+        side, column = (0, column) if column >= 0 else (1, -1 - column)
+        motion[0, :, side, places.long() == column] = strength * scale
+    return motion, torch.zeros(1, steps, 2, net.input_size("detail_input"))
+
+
+@pytest.mark.parametrize("size, inputs", [(512, None), (2048, 80)])
+def test_arcuate_body_keeps_one_direction_after_the_input_ends(size, inputs):
+    net = BrainNetwork(build_connectivity(size, inputs_per_neuron=inputs))
+    with torch.inference_mode():
+        # Column 1 on the left is stronger than column 5 on the right.
+        _, potential = net(*_column_drive(net, {1: 1.0, -6: 0.6}, steps=50))
+        rates, _ = net(*_column_drive(net, {}, steps=100), potential)
+    columns = _column_rates(net, rates[0, -1])
+    assert abs(int(columns.argmax()) - 9) <= 1
+    assert columns[8:11].min() > 0.05
+    assert columns[:6].max() < 0.01
+
+
+def test_arcuate_body_moves_to_a_new_direction():
+    net = BrainNetwork()
+    with torch.inference_mode():
+        _, potential = net(*_column_drive(net, {1: 1.0}, steps=50))
+        rates, _ = net(*_column_drive(net, {-6: 1.0}, steps=100), potential)
+    assert _column_rates(net, rates[0, -1]).argmax() == 2
+
+
+def test_arcuate_signs_follow_the_circle():
+    wiring = build_connectivity()
+    region = wiring.regions["arcuate_body"]
+    columns = arcuate_columns(region.stop - region.start)
+    inside = (wiring.target >= region.start) & (wiring.target < region.stop)
+    inside &= wiring.source % wiring.half_size >= region.start
+    inside &= wiring.source % wiring.half_size < region.stop
+    onto = columns[wiring.target[inside] - region.start]
+    other = columns[wiring.source[inside] % wiring.half_size - region.start]
+    same_side = wiring.source[inside] < wiring.half_size
+    # Across the midline the front columns touch each other, and so do the rear ones.
+    apart = np.where(same_side, abs(onto - other), np.minimum(onto + other + 1, 15 - onto - other))
+    np.testing.assert_array_equal(wiring.sign[inside], np.where(apart <= 1, 1, -1))
 
 
 def test_activity_decays_without_connections():
@@ -108,7 +173,7 @@ def test_activity_decays_without_connections():
     with torch.no_grad():
         net.synapses.strength.zero_()
     potential = torch.ones(1, 2, net.half_size)
-    zero = [torch.zeros(1, 10, 2, net.input_size(name)) for name in ("motion_input", "detail_input")]
+    zero = [torch.zeros(1, 10, 2, net.input_size(name)) for name in INPUT_REGIONS]
     _, potential = net(*zero, potential)
     arcuate = potential[..., net.regions["arcuate_body"]]
     torch.testing.assert_close(arcuate, torch.full_like(arcuate, np.exp(-0.2 / 0.20)))
