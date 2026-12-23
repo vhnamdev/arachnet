@@ -47,6 +47,9 @@ class Untrained:
 # In teaching order. A later lesson starts from a brain trained on all earlier ones.
 LESSONS = {"turn": TurnArena, "near_far": NearFarArena, "hunt": HuntArena}
 TEACHING = ("mixed", "one_by_one")
+# The controls keep the number, sign and starting strength of every input and only redraw where
+# it comes from: inside the same region, or anywhere in the brain.
+WIRING = ("spider", "random_inside", "random")
 METHODS = {
     "arachnet": TraceRL,
     "arachnet_not_judged": lambda brain: TraceRL(brain, judge_neurons=False),
@@ -73,12 +76,15 @@ def teach(learner, arenas: list, batches: int, teaching: str):
         yield batch + 1
 
 
-def run(job: tuple[str, str, int, int, str, int, int]) -> list[dict]:
-    lesson, method, seed, scene_seed, teaching, earlier_batches, batches = job
+def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
+    lesson, wiring, method, seed, scene_seed, teaching, earlier_batches, batches = job
     torch.set_num_threads(1)
     torch.set_flush_denormal(True)
     torch.manual_seed(seed)
-    brain = make_brain(build_connectivity(), seed)
+    connectivity = build_connectivity()
+    if wiring != "spider":
+        connectivity = connectivity.shuffled(seed, within_regions=wiring == "random_inside")
+    brain = make_brain(connectivity, seed)
     encoder = make_encoder(brain)
     learner = METHODS[method](brain)
     names = list(LESSONS)[:list(LESSONS).index(lesson) + 1]
@@ -93,7 +99,7 @@ def run(job: tuple[str, str, int, int, str, int, int]) -> list[dict]:
             for name in names:
                 scenes = LESSONS[name](SCENES, encoder, scene_seed)
                 score = evaluate(brain, scenes, scenes.decisions)
-                rows.append({"method": method, "teaching": teaching, "seed": seed,
+                rows.append({"wiring": wiring, "method": method, "teaching": teaching, "seed": seed,
                              "training_runs": batch * COPIES, "scored_on": name,
                              "success": round(score["success"], 4),
                              "reward": round(float(score["reward"]), 3)})
@@ -103,6 +109,7 @@ def run(job: tuple[str, str, int, int, str, int, int]) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lesson", choices=LESSONS, default="turn")
+    parser.add_argument("--wiring", nargs="+", choices=WIRING, default=["spider"])
     parser.add_argument("--methods", nargs="+", choices=METHODS, default=list(METHODS))
     parser.add_argument("--seeds", type=int, nargs="+", default=list(range(50, 60)))
     parser.add_argument("--scene-seed", type=int, default=999_001)
@@ -118,13 +125,15 @@ def main() -> None:
     rows = []
     with ProcessPoolExecutor(args.workers) as pool:
         jobs = product(
-            [args.lesson], args.methods, args.seeds, [args.scene_seed], args.teaching,
+            [args.lesson], args.wiring, args.methods, args.seeds, [args.scene_seed], args.teaching,
             [args.earlier_batches], [args.batches])
         for result in pool.map(run, jobs):
             rows += result
             scores = "  ".join(
                 f"{r['training_runs']} {r['scored_on']}: {r['success']:.1%}" for r in result)
-            print(f"{result[0]['method']:<21} {result[0]['teaching']} seed {result[0]['seed']}  {scores}", flush=True)
+            first = result[0]
+            print(f"{first['wiring']:<13} {first['method']:<21} {first['teaching']} "
+                  f"seed {first['seed']}  {scores}", flush=True)
     if args.csv:
         with args.csv.open("w", newline="") as file:
             writer = csv.DictWriter(file, rows[0])

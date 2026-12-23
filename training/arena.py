@@ -47,7 +47,7 @@ class Arena:
     decisions: int
     # Share of the last second that must succeed for a run to count as solved.
     steady: float
-    # Mean reward per decision that a brain may be content with, about 84% of what the
+    # Mean reward per decision that a brain may be content with, 80 to 95% of what the
     # hand-written rule for the lesson earns.
     satisfying_reward: float
     distance_m: tuple[float, float]

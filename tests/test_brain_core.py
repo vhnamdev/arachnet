@@ -65,6 +65,19 @@ def test_shuffled_control_changes_sources_only():
     assert ("detail_input", "descending") in found
 
 
+def test_shuffling_within_regions_keeps_the_map_but_not_the_columns():
+    wiring = build_connectivity()
+    control = wiring.shuffled(3, within_regions=True)
+    np.testing.assert_array_equal(
+        _region_of(control, control.source), _region_of(wiring, wiring.source))
+    assert not np.any(control.source == control.target)
+    pairs = np.stack((control.target, control.source), axis=1)
+    assert len(np.unique(pairs, axis=0)) == len(pairs)
+    arcuate = wiring.regions["arcuate_body"]
+    onto = (wiring.target >= arcuate.start) & (wiring.target < arcuate.stop)
+    assert np.mean(control.source[onto] != wiring.source[onto]) > 0.8
+
+
 @pytest.mark.parametrize("shuffle", [False, True])
 def test_mirrored_input_gives_mirrored_output(shuffle):
     wiring = build_connectivity()

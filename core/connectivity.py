@@ -99,14 +99,29 @@ class Connectivity:
     def size(self) -> int:
         return 2 * self.half_size
 
-    def shuffled(self, seed: int) -> "Connectivity":
-        """Draw new sources from the whole brain, keeping everything else about each input."""
-        rng = np.random.default_rng(seed)
+    def shuffled(self, seed: int, *, within_regions: bool = False) -> "Connectivity":
+        """Draw new sources at random, keeping everything else about each input.
+
+        Sources come from the whole brain, or with `within_regions` from the region and
+        sides that fed the neuron before. The second keeps the map of regions but loses
+        the wiring inside them, such as the arcuate columns.
+        """
+        rng, half = np.random.default_rng(seed), self.half_size
         source = np.empty_like(self.source)
         starts = np.flatnonzero(np.diff(self.target, prepend=-1))
         for start, stop in zip(starts, [*starts[1:], len(self.target)]):
-            choices = rng.choice(self.size - 1, stop - start, replace=False)
-            source[start:stop] = choices + (choices >= self.target[start])
+            old, target = self.source[start:stop], self.target[start]
+            if within_regions:
+                for region in self.regions.values():
+                    mine = (old % half >= region.start) & (old % half < region.stop)
+                    pool = np.arange(region.start, region.stop)
+                    sides = np.unique(old[mine] // half) * half
+                    pool = (pool + sides[:, None]).ravel()
+                    pool = pool[pool != target]
+                    source[start:stop][mine] = rng.choice(pool, mine.sum(), replace=False)
+            else:
+                choices = rng.choice(self.size - 1, stop - start, replace=False)
+                source[start:stop] = choices + (choices >= target)
         return replace(self, source=source)
 
 
