@@ -147,7 +147,7 @@ def test_boredom_needs_poor_and_steady_results(brain):
 
 
 def test_a_settling_brain_calms_down_only_in_the_lesson_that_goes_well(brain):
-    learner = TraceRL(brain, settles=True)
+    learner = TraceRL(brain)
     for _ in range(40):
         learner.alertness, learner.usual_reward = learner.lessons.get("good", (1.0, 0.0))
         learner._judge_results(0.7, 0.6)

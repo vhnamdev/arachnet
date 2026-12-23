@@ -40,10 +40,11 @@ INPUT_CHANNELS = 4
 
 # Starting strengths between arcuate columns by the angle between their bearings: a
 # narrow excitatory hill on constant inhibition, as in models of the fly heading circuit.
-# No measurement of this kind was found for spiders.
-_COLUMN_EXCITATION = 1.25
+# No measurement of this kind was found for spiders. The hill is too weak to sustain itself:
+# it fades within a second after the input ends, so the brain can turn around quickly.
+_COLUMN_EXCITATION = 0.3125
 _COLUMN_WIDTH_RAD = math.radians(28)
-_COLUMN_INHIBITION = 0.42
+_COLUMN_INHIBITION = 0.105
 # Drive into a column when all its inputs are fully active. Strong enough that a new
 # target can move the hill within about a second.
 _COLUMN_INPUT = 4.0

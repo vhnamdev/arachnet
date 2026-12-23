@@ -52,7 +52,7 @@ TEACHING = ("mixed", "one_by_one")
 WIRING = ("spider", "random_inside", "random")
 METHODS = {
     "arachnet": TraceRL,
-    "arachnet_settles": lambda brain: TraceRL(brain, settles=True),
+    "arachnet_never_settles": lambda brain: TraceRL(brain, settles=False),
     "arachnet_not_judged": lambda brain: TraceRL(brain, judge_neurons=False),
     "arachnet_never_bored": lambda brain: TraceRL(brain, can_be_bored=False),
     "arachnet_always_alert": lambda brain: TraceRL(brain, adapt_alertness=False),

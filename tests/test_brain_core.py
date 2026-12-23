@@ -146,16 +146,17 @@ def _column_drive(net, columns, *, steps, strength=1.0):
 
 
 @pytest.mark.parametrize("size, inputs", [(512, None), (2048, 80)])
-def test_arcuate_body_keeps_one_direction_after_the_input_ends(size, inputs):
+def test_arcuate_body_holds_one_direction_briefly_after_the_input_ends(size, inputs):
     net = BrainNetwork(build_connectivity(size, inputs_per_neuron=inputs))
     with torch.inference_mode():
         # Column 1 on the left is stronger than column 5 on the right.
         _, potential = net(*_column_drive(net, {1: 1.0, -6: 0.6}, steps=50))
         rates, _ = net(*_column_drive(net, {}, steps=100), potential)
-    columns = _column_rates(net, rates[0, -1])
-    assert abs(int(columns.argmax()) - 9) <= 1
-    assert columns[8:11].min() > 0.05
-    assert columns[:6].max() < 0.01
+    # A step lasts 20 ms. The direction outlives the input by about half a second.
+    soon, late = _column_rates(net, rates[0, 14]), _column_rates(net, rates[0, -1])
+    assert abs(int(soon.argmax()) - 9) <= 1
+    assert soon.max() > 0.5
+    assert late.max() < 0.05
 
 
 def test_arcuate_body_moves_to_a_new_direction():

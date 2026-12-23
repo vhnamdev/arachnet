@@ -11,7 +11,8 @@ These ingredients replace backpropagation through time:
    behind a mistake change most. Every kind of reward and penalty is judged
    against what is usual for it, so one kind cannot hide a mistake in another.
 5. Alertness. While whole runs keep turning out as usual, every change gets smaller. When
-   results shift, for better or worse, changes grow again (Pearce and Hall 1980).
+   results shift, for better or worse, changes grow again (Pearce and Hall 1980). What is
+   usual is remembered per lesson, so the brain calms down only in lessons that go well.
 6. Boredom. When results stay poor and nothing changes, rare commands feel better.
 7. Change = trace x surprise x blame x alertness.
 
@@ -53,7 +54,7 @@ class TraceRL:
                  changes_per_run: int = 8, message_steps: int = 4,
                  right_share: float = 0.3, judge_neurons: bool = True,
                  curiosity: float = 0.03, adapt_alertness: bool = True,
-                 can_be_bored: bool = True, settles: bool = False):
+                 can_be_bored: bool = True, settles: bool = True):
         if changes_per_run < 1:
             raise ValueError("Learning needs at least one change per run")
         if message_steps < 1:
