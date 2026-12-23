@@ -43,14 +43,13 @@ class CommandReadout:
     def __init__(self, brain: BrainNetwork):
         region = brain.regions["descending"]
         self.region = region
-        weights, offsets = MotorDecoder().readout(region.stop - region.start)
+        weights = MotorDecoder().readout(region.stop - region.start)
         self.weights = torch.tensor(weights, dtype=torch.float32)
-        self.offsets = torch.tensor(offsets, dtype=torch.float32)
 
     def logits(self, mean_rates: torch.Tensor) -> torch.Tensor:
         """Map (..., 2 sides, half size) rates to unnormalized log probabilities."""
         drives = torch.einsum("csn,...sn->...c", self.weights, mean_rates[..., self.region])
-        return (drives + self.offsets) / TEMPERATURE
+        return drives / TEMPERATURE
 
 
 def value_features(brain: BrainNetwork, mean_rates: torch.Tensor) -> torch.Tensor:

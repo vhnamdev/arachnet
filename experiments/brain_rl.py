@@ -1,4 +1,4 @@
-"""Compare ArachNet's learning rule with PPO on turning toward an object or hunting it.
+"""Compare ArachNet's learning rule with PPO on lessons that build up to hunting.
 
 Both train the same brain in the same number of arena runs, with 8 strength changes per
 batch of runs. Every brain is then scored on arena scenes that no training run has used.
@@ -13,7 +13,7 @@ from pathlib import Path
 import torch
 
 from core.connectivity import build_connectivity
-from training.arena import HuntArena, TurnArena
+from training.arena import HuntArena, NearFarArena, TurnArena
 from training.policy import evaluate, make_brain, make_encoder
 from training.ppo import PPO
 from training.trace_rl import TraceRL
@@ -34,7 +34,8 @@ class TimedTraceRL(TraceRL):
         self.alertness = 1 / (1 + self.batches / 8)
 
 
-LESSONS = {"turn": TurnArena, "hunt": HuntArena}
+# In teaching order. A later lesson starts from a brain trained on all earlier ones.
+LESSONS = {"turn": TurnArena, "near_far": NearFarArena, "hunt": HuntArena}
 METHODS = {
     "arachnet": TraceRL,
     "arachnet_all_regions": lambda brain: TraceRL(brain, judge_regions=False, can_be_bored=False),
@@ -53,11 +54,11 @@ def run(job: tuple[str, str, int, int]) -> list[dict]:
     brain = make_brain(build_connectivity(), seed)
     encoder = make_encoder(brain)
     learner = METHODS[method](brain)
-    if lesson == "hunt":
-        # The same brain and learner go on from everything they learned in lesson 1.
-        first = TurnArena(COPIES, encoder, seed)
+    for earlier in list(LESSONS)[:list(LESSONS).index(lesson)]:
+        # The same brain and learner go on from everything they learned before.
+        arena = LESSONS[earlier](COPIES, encoder, seed)
         for _ in range(max(CHECKPOINTS)):
-            learner.update(first, first.decisions)
+            learner.update(arena, arena.decisions)
     arena, rows = LESSONS[lesson](COPIES, encoder, seed), []
     for batch in range(1, max(CHECKPOINTS) + 1):
         learner.update(arena, arena.decisions)

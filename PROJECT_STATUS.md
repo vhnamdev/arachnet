@@ -46,7 +46,7 @@ Giúp não học được cách đứng lại khi đã tới gần (bài 2), r�
 
 **Thể vòng cung:** 16 cột, mỗi cột canh một hướng 22,5°. Tín hiệu đi vào đúng cột theo hướng. Cột cùng hướng và cột sát bên kích thích, các cột còn lại ức chế. Dấu cộng trừ cố định, độ mạnh được huấn luyện. Trước khi huấn luyện, vùng này giữ một hướng ít nhất 2 giây sau khi tín hiệu tắt, chọn hướng mạnh hơn khi có hai tín hiệu, và chuyển sang hướng mới trong 2 giây. Chưa kiểm tra xem khả năng này còn giữ được sau khi huấn luyện.
 
-**Đầu ra:** [bộ giải mã](interfaces/motor.py) so nơ-ron đi xuống ở hai bên. Mạnh đều thì tiến, lệch bên nào rẽ bên đó, yếu cả hai thì dừng. 2 trong 8 nơ-ron mỗi bên dành cho lùi. Trong MuJoCo, robot tiến, lùi, rẽ trái và rẽ phải đúng theo mức hoạt động đặt sẵn.
+**Đầu ra:** mỗi bên có 8 nơ-ron đi xuống, [chia đều](interfaces/motor.py) thành bốn nhóm: tiến, lùi, rẽ, đứng lại. Nhóm rẽ ở nửa trái ra lệnh rẽ trái, ở nửa phải ra lệnh rẽ phải. Nhóm hoạt động mạnh nhất quyết định lệnh, tất cả im thì robot đứng yên. Cách chia này là giả định, chưa có số liệu của nhện. Trong MuJoCo, robot tiến, lùi, rẽ trái và rẽ phải đúng theo mức hoạt động đặt sẵn.
 
 Bản 512 nơ-ron có **13.736** độ mạnh cần học. [Bài thử học](experiments/brain_learning.py) dùng tín hiệu nhân tạo, yêu cầu nhớ bên và loại tín hiệu 0,4 giây sau khi tắt. Trên 1.000 mẫu mới, cấu trúc nhện đạt **100%** và **100%** ở seed 0 và 1, nối ngẫu nhiên đạt **100%** và **77,1%** (đoán bừa 12,5%). Hai seed là quá ít để kết luận cấu trúc nào tốt hơn.
 
@@ -77,20 +77,22 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 
 [Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Mức chỉnh chung giảm khi điểm cả lượt lặp lại như thường lệ và tăng lại khi điểm thay đổi. Khi điểm thấp mà cứ lặp lại, não chán: lệnh hiếm được thưởng nhiều hơn và vùng đúng được củng cố mạnh ngang vùng sai. Ngưỡng điểm làm não hài lòng (0,6 mỗi lần chọn lệnh) đặt riêng cho bài này. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
 
-[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–29, chấm trên seed 30–39 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
+[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–29 với cách đọc lệnh cũ, chấm trên seed 30–39 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
 
 | Cách | 768 lượt | 1.536 lượt | 3.072 lượt |
 |---|---|---|---|
-| Luật riêng | **97,0 / 95,8 / 87,1%** | 93,7 / 88,9 / 58,6% | 93,7 / **92,5** / **80,6%** |
-| Luật riêng, không biết chán | 97,2 / 94,7 / 82,9% | 90,5 / 86,0 / 38,2% | 93,3 / 88,0 / 47,5% |
-| Luật riêng, không chấm lỗi vùng và không biết chán | 96,9 / 95,7 / 83,6% | 91,5 / 87,7 / 66,9% | 96,4 / 89,9 / 42,9% |
-| PPO | 22,6 / 28,4 / 13,5% | 48,6 / 52,4 / 22,1% | **98,1** / 86,0 / 36,7% |
+| Luật riêng | 98,8 / 94,2 / 74,2% | 95,6 / 92,4 / 67,4% | 99,5 / 96,8 / 85,4% |
+| Luật riêng, không biết chán | 94,5 / 86,4 / 42,1% | 96,0 / 87,9 / 36,4% | 96,4 / 86,8 / 39,8% |
+| Luật riêng, không chấm lỗi vùng và không biết chán | 98,6 / 96,2 / 88,6% | 95,9 / 93,5 / 79,0% | 96,2 / 93,5 / 69,8% |
+| PPO | 65,1 / 65,9 / 31,9% | 98,5 / 88,5 / 44,6% | 99,7 / 90,5 / 43,3% |
 
-Trên seed 28 và 29, là hai seed từng kẹt với thói quen đi lùi, bản biết chán thoát được, còn chỉ tăng tò mò thì chưa đủ. Luật riêng đạt gần mức tốt nhất ngay ở 768 lượt và sau đó một số seed còn dao động. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
+Luật riêng học nhanh hơn ở 768 lượt và ít seed bị kẹt hơn. Ở 3.072 lượt trung vị của hai cách gần như bằng nhau. Mười seed này cũng đã dùng để đo trước khi chia nhóm nơ-ron, và mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
 
-**Bài 2, tiến lại gần rồi đứng rình, chưa học được.** Trong [sân tập bài 2](training/arena.py), vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Mỗi lượt 16 giây, điểm cao nhất khi đứng yên trong khoảng 32 đến 60 cm. Luật viết tay thành công khoảng 85%. Sau 2.048 lượt tập tiếp từ bài 1 (2 seed), cả luật riêng và PPO biết tiến lại gần nhưng không đứng lại, thành công 0%. Các phép thử này còn ít và chưa phải kết quả cuối.
+**Bài 2, gần thì đứng yên, xa thì đi tới, chưa học được ổn định.** Sau bài 1 và 3.072 lượt bài 2, trên seed 30–39, luật riêng đạt 50,7 / 52,4 / 49,3% và PPO đạt 50,7 / 64,4 / 50,7% (trung vị / trung bình / thấp nhất). Luôn chọn một lệnh đã được khoảng 50%. 3 trong 10 seed PPO đạt trên 85%. [Số liệu](experiments/results/brain_rl_near_far.csv)
 
-**Bài nhỏ "gần thì đứng yên, xa thì đi tới"** (`NearFarArena`, 2 seed, 6.144 lượt tập tiếp từ bài 1): PPO chọn đúng 99 đến 100% khi ở gần và 83 đến 88% khi ở xa. Luật riêng luôn chọn đứng yên. Tín hiệu gần hay xa vẫn tới được các nơ-ron đi xuống lúc bắt đầu, nhưng khi tập thì các nơ-ron này im dần. Lệnh đứng lại hiện chỉ là "không nơ-ron nào ra lệnh", nên học đứng lại đồng nghĩa với làm im nơ-ron.
+Chênh lệch giữa gần và xa bằng khoảng 30% mức hoạt động ở vùng đầu vào, nhưng chỉ còn khoảng 4 đến 7% ở thể vòng cung và khối chọn hành động trước khi huấn luyện, và gần bằng 0 sau khi PPO học bài 1. Cả hai cách học đều quên một phần bài 1 khi học bài 2.
+
+**Bài 3, tiến lại gần rồi đứng rình, chưa học được.** Vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Luật viết tay thành công khoảng 85%. Sau khi học lần lượt cả ba bài (2 seed thử nghiệm), luật riêng đạt 0% và PPO nhiều nhất 5%.
 
 # Chi tiết
 

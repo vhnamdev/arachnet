@@ -6,48 +6,43 @@ from interfaces.motor import MotorDecoder
 from simulation.octopod import OctopodSimulation
 
 
-def _rates(left, right, back=0.0):
-    rates = np.empty((10, 2, 8))
-    rates[:, 0, :6], rates[:, 1, :6], rates[:, :, 6:] = left, right, back
-    return rates
+def _rates(forward=0.1, backward=0.1, left=0.1, right=0.1, stop=0.1):
+    """Ten time steps of 8 neurons per side, two for each group."""
+    sides = [np.repeat([forward, backward, turn, stop], 2) for turn in (left, right)]
+    return np.tile(sides, (10, 1, 1))
 
 
 @pytest.mark.parametrize("rates, action", [
-    (_rates(0.6, 0.6), "forward"),
-    (_rates(0.6, 0.1), "turn_left"),
-    (_rates(0.1, 0.6), "turn_right"),
-    (_rates(0.05, 0.05), "stop"),
-    (_rates(0.2, 0.2, 0.7), "backward"),
-    # Walking wins while its drive is stronger.
-    (_rates(0.8, 0.8, 0.5), "forward"),
+    (_rates(forward=0.6), "forward"), (_rates(backward=0.6), "backward"),
+    (_rates(left=0.6), "turn_left"), (_rates(right=0.6), "turn_right"),
+    (_rates(stop=0.6), "stop"), (np.zeros((2, 8)), "stop"),
+    (_rates(forward=0.8, stop=0.5), "forward"),
 ])
-def test_decoded_action(rates, action):
+def test_the_most_active_group_wins(rates, action):
     assert MotorDecoder().decode(rates).action == action
 
 
-def test_mirrored_activity_reverses_the_turn():
+def test_mirrored_activity_swaps_only_the_turns():
     rates = np.random.default_rng(0).random((5, 2, 8))
-    command, mirrored = (MotorDecoder().decode(r) for r in (rates, rates[:, ::-1]))
-    assert mirrored.turn == pytest.approx(-command.turn)
-    assert mirrored.forward == pytest.approx(command.forward)
+    drives, mirrored = (MotorDecoder().decode(r).drives for r in (rates, rates[:, ::-1]))
+    assert np.allclose(mirrored, np.array(drives)[[0, 1, 2, 4, 3]])
 
 
-@pytest.mark.parametrize("rates", [np.zeros((3, 8)), np.zeros((0, 2, 8)), np.full((2, 8), np.nan)])
+@pytest.mark.parametrize("rates", [np.zeros((3, 8)), np.zeros((0, 2, 8)), np.full((2, 8), np.nan), np.zeros((2, 6))])
 def test_invalid_rates_are_rejected(rates):
     with pytest.raises(ValueError):
         MotorDecoder().decode(rates)
 
 
-@pytest.mark.parametrize("left, right, back, measure", [
-    (0.6, 0.6, 0.0, "ahead"), (0.1, 0.1, 0.7, "behind"),
-    (0.6, 0.1, 0.0, "left"), (0.1, 0.6, 0.0, "right"),
+@pytest.mark.parametrize("asked, measure", [
+    ("forward", "ahead"), ("backward", "behind"), ("left", "left"), ("right", "right"),
 ])
-def test_robot_moves_the_way_the_descending_neurons_ask(left, right, back, measure):
+def test_robot_moves_the_way_the_descending_neurons_ask(asked, measure):
     sim = OctopodSimulation()
     for _ in range(round(0.5 / sim.dt)):
         sim.step("stop")
     before = sim.data.qpos[:7].copy()
-    action = MotorDecoder().decode(_rates(left, right, back)).action
+    action = MotorDecoder().decode(_rates(**{asked: 0.7})).action
     for _ in range(round(2.0 / sim.dt)):
         sim.step(action)
     rotation = np.empty(9)
