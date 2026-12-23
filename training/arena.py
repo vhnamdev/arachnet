@@ -28,6 +28,17 @@ _MIN_DISTANCE_M = 0.30
 _TOUCH_M = 0.32
 _TOUCH_COST = 0.5
 _SWITCH_COST = 0.05
+# Small guides toward each skill. They stay well below the lesson's own reward, so a brain
+# cannot live off them without solving the lesson.
+_TURN_GUIDE = 0.2
+_LOSS_COST = 0.5
+_IDLE_COST = 0.2
+# Sensing the distance is off by a few centimeters, so the border itself is not judged.
+_BORDER_M = 0.05
+
+# Every kind of reward and penalty, in the order of `Arena.kinds`. All lessons share the
+# same guides, so no lesson teaches against another.
+REWARD_KINDS = ("lesson", "touch", "switch", "turning", "losing", "idling")
 
 
 class Arena:
@@ -76,7 +87,7 @@ class Arena:
         scale = DECISION_S * (1 + _STEP_ERROR * self._rng.standard_normal(self.copies))
         walk = np.array([0, WALK_M_S, -WALK_M_S, 0, 0])[command] * scale
         turn = np.array([0, 0, 0, TURN_RAD_S, -TURN_RAD_S])[command] * scale
-        before = self.distance
+        before, was_seen, was_left = self.distance, self.in_view, np.sign(self.bearing)
         self.position = self.position + self.velocity * DECISION_S
         self.position[:, 0] -= walk
         cos, sin = np.cos(turn), np.sin(turn)
@@ -85,9 +96,24 @@ class Arena:
             vector[:] = np.stack((cos * x + sin * y, cos * y - sin * x), axis=1)
         distance = np.linalg.norm(self.position, axis=1, keepdims=True)
         self.position *= np.maximum(1.0, _MIN_DISTANCE_M / np.maximum(distance, 1e-6))
-        reward = self._reward(command, before) - _SWITCH_COST * (command != self._last)
+        self.kinds = self._judge(command, before, was_seen, was_left)
         self._last = command.copy()
-        return self.observe(), reward
+        return self.observe(), self.kinds.sum(1)
+
+    def _judge(self, command, before, was_seen, was_left) -> np.ndarray:
+        """Return each kind of reward and penalty, shaped (copies, kinds)."""
+        turned = np.array([0, 0, 0, 1, -1])[command]
+        idle = np.isin(command, [COMMANDS.index("stop"), COMMANDS.index("backward")])
+        touching = self.distance <= _TOUCH_M
+        return np.stack((
+            np.where(touching, 0.0, self._reward(command, before)),
+            -_TOUCH_COST * touching,
+            -_SWITCH_COST * (command != self._last),
+            # Out of view, turning the short way pays and turning the long way costs.
+            _TURN_GUIDE * np.where(was_seen, 0, turned * was_left),
+            -_LOSS_COST * (was_seen & ~self.in_view),
+            -_IDLE_COST * (was_seen & idle & (before > NEAR_M + _BORDER_M)),
+        ), axis=1)
 
     def observe(self) -> dict[str, np.ndarray]:
         noise = self._rng.standard_normal((5, self.copies))
@@ -161,7 +187,7 @@ class NearFarArena(Arena):
     def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
         wanted = np.where(self.starts_near, COMMANDS.index("stop"), COMMANDS.index("forward"))
         self._right = command == wanted
-        return np.where(self.distance <= _TOUCH_M, -_TOUCH_COST, self._right)
+        return self._right.astype(float)
 
     @property
     def succeeding(self) -> np.ndarray:
@@ -191,8 +217,7 @@ class HuntArena(Arena):
         closer = np.clip(gained / (WALK_M_S * DECISION_S), -1, 1)
         near = self.in_view & (self.distance > _TOUCH_M) & (self.distance <= NEAR_M)
         self._waiting = near & (command == COMMANDS.index("stop"))
-        reward = np.where(self._waiting, 1.0, 0.1 * self.in_view + 0.4 * closer)
-        return np.where(self.distance <= _TOUCH_M, -_TOUCH_COST, reward)
+        return np.where(self._waiting, 1.0, 0.1 * self.in_view + 0.4 * closer)
 
     @property
     def succeeding(self) -> np.ndarray:

@@ -35,16 +35,27 @@ class TimedTraceRL(TraceRL):
         self.alertness = 1 / (1 + self.batches / 8)
 
 
+class Untrained:
+    """Control: the brain as it was drawn at random."""
+
+    def __init__(self, brain):
+        pass
+
+    def update(self, arena, decisions: int) -> float:
+        return 0.0
+
+
 # In teaching order. A later lesson starts from a brain trained on all earlier ones.
 LESSONS = {"turn": TurnArena, "near_far": NearFarArena, "hunt": HuntArena}
 TEACHING = ("mixed", "one_by_one")
 METHODS = {
     "arachnet": TraceRL,
-    "arachnet_all_regions": lambda brain: TraceRL(brain, judge_regions=False, can_be_bored=False),
+    "arachnet_not_judged": lambda brain: TraceRL(brain, judge_neurons=False),
     "arachnet_never_bored": lambda brain: TraceRL(brain, can_be_bored=False),
     "arachnet_always_alert": lambda brain: TraceRL(brain, adapt_alertness=False),
     "arachnet_timed": TimedTraceRL,
     "ppo": PPO,
+    "untrained": Untrained,
 }
 
 
@@ -94,7 +105,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lesson", choices=LESSONS, default="turn")
     parser.add_argument("--methods", nargs="+", choices=METHODS, default=list(METHODS))
-    parser.add_argument("--seeds", type=int, nargs="+", default=list(range(40, 50)))
+    parser.add_argument("--seeds", type=int, nargs="+", default=list(range(50, 60)))
     parser.add_argument("--scene-seed", type=int, default=999_001)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--teaching", nargs="+", choices=TEACHING, default=["mixed"])

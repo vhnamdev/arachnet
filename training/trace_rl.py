@@ -3,20 +3,20 @@
 These ingredients replace backpropagation through time:
 1. Trace. A connection is marked when its source was active, its target could still
    respond, and the target pushed toward the command that was then chosen.
-2. Surprise. One broadcast number says whether things went better than expected.
-3. Blame. Every message carries the ID of its region, so each region is judged on its own:
-   a region that was wrong changes fully and a region that was right only slightly.
-4. Alertness. While whole runs keep turning out as usual, every change gets smaller. When
+2. Message. After every command, a message runs back from the descending neurons through
+   the neurons that were active just then, and tells each one how much it argued for it.
+3. Surprise. One broadcast number says whether things went better than expected.
+4. Blame on two levels. Every neuron belongs to one region. First the region is judged
+   as a whole, then each of its neurons by the square of its own error, so the neurons
+   behind a mistake change most. Every kind of reward and penalty is judged
+   against what is usual for it, so one kind cannot hide a mistake in another.
+5. Alertness. While whole runs keep turning out as usual, every change gets smaller. When
    results shift, for better or worse, changes grow again (Pearce and Hall 1980).
-5. Boredom. When results stay poor and nothing changes, rare commands feel better and
-   regions that were right are strengthened as much as wrong ones are corrected.
-   Otherwise a lucky good try fades before it becomes a habit.
-6. Change = trace x surprise x blame x alertness.
+6. Boredom. When results stay poor and nothing changes, rare commands feel better.
+7. Change = trace x surprise x blame x alertness.
 
-The form follows reward-based e-prop (Bellec et al. 2020), adapted to rate neurons. Two
-surprise signals are kept apart: reward teaches the arcuate body and action selection,
-danger teaches the mushroom body path. That split is assumed; crickets signal reward and
-punishment with different transmitters, and nothing equivalent was found for spiders.
+The form follows reward-based e-prop (Bellec et al. 2020), adapted to rate neurons. Real
+brains are not known to send messages back along the same strengths; that is assumed.
 """
 
 import torch
@@ -26,16 +26,18 @@ from core.connectivity import INPUT_REGIONS
 from core.network import BrainNetwork
 from interfaces.motor import COMMANDS
 
+from .arena import REWARD_KINDS
 from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
 
 
-SIGNALS = ("reward", "danger")
 # A shift of this much reward per decision makes the brain fully alert.
 _FULL_SHIFT = 0.15
 _MIN_ALERTNESS = 0.05
-_FULL_BOREDOM = 0.15
 _BORED_CURIOSITY = 0.3
-_DANGER_REGIONS = ("mushroom_cells", "mushroom_output")
+# A region counts as entirely wrong once this share of its influence was wrong.
+_FULL_REGION_ERROR = 0.8
+# Learning speed of what is usual for each kind of reward.
+_USUAL_RATE = 0.3
 
 
 class TraceRL:
@@ -48,112 +50,86 @@ class TraceRL:
 
     def __init__(self, brain: BrainNetwork, *, lr: float = 3e-3, value_lr: float = 0.03,
                  discount: float = 0.95, trace_decay: float = 0.9,
-                 changes_per_run: int = 8, right_share: float = 0.3,
-                 judge_regions: bool = True, curiosity: float = 0.03,
-                 adapt_alertness: bool = True, can_be_bored: bool = True):
+                 changes_per_run: int = 8, message_steps: int = 4,
+                 right_share: float = 0.3, judge_neurons: bool = True,
+                 curiosity: float = 0.03, adapt_alertness: bool = True,
+                 can_be_bored: bool = True):
         if changes_per_run < 1:
             raise ValueError("Learning needs at least one change per run")
+        if message_steps < 1:
+            raise ValueError("The message needs at least one step to leave the descending region")
         self.brain, self.readout = brain, CommandReadout(brain)
         self.discount, self.trace_decay = discount, trace_decay
-        self.changes_per_run, self.judge_regions = changes_per_run, judge_regions
-        self.right_share, self.curiosity = right_share, curiosity
-        self.lr, self.adapt_alertness = lr, adapt_alertness
-        self.can_be_bored = can_be_bored
+        self.changes_per_run, self.message_steps = changes_per_run, message_steps
+        self.right_share, self.judge_neurons = right_share, judge_neurons
+        self.lr, self.curiosity = lr, curiosity
+        self.adapt_alertness, self.can_be_bored = adapt_alertness, can_be_bored
         self.alertness, self.usual_reward, self.boredom = 1.0, 0.0, 0.0
-        half, regions = brain.half_size, brain.regions
         self.target, self.source = brain.synapses.index
         # Sources are smoothed at the speed of their target, so keep one copy per speed.
         self.speeds, self.speed_of = torch.unique(
             brain.neurons.step_fraction, return_inverse=True)
-
-        danger = torch.zeros(half, dtype=torch.bool)
-        for name in _DANGER_REGIONS:
-            danger[regions[name]] = True
-        # The signal follows the pathway: descending inputs learn with their source.
-        onto_descending = self.target >= regions["descending"].start
-        self.synapse_signal = torch.where(
-            onto_descending, danger[self.source % half], danger[self.target]).long()
-        self.bias_signal = danger.long()
-
-        # Region number of each neuron, used to follow links toward the output only.
-        self.stage = torch.empty(half, dtype=torch.long)
-        for number, region in enumerate(sorted(regions.values(), key=lambda r: r.start)):
-            self.stage[region] = number
-        # Sensory regions only pass on what the eyes report, so they never take blame.
-        self.blamed = torch.ones(int(self.stage.max()) + 1, dtype=torch.bool)
-        for name in INPUT_REGIONS:
-            self.blamed[self.stage[regions[name].start]] = False
-        self.value = torch.zeros(len(SIGNALS), value_features(brain, brain.rest()).shape[-1])
+        features = value_features(brain, brain.rest()).shape[-1]
+        self.value = torch.zeros(features)
+        self.usual = torch.zeros(len(REWARD_KINDS), features)
         self.optimizer = torch.optim.Adam(brain.parameters(), lr=lr)
         self.value_optimizer = torch.optim.Adam([self.value], lr=value_lr)
 
-    def command_feedback(self) -> torch.Tensor:
-        """Return how each neuron is told which command was chosen: (commands, 2, half).
+    def message(self, chosen: torch.Tensor, slope: torch.Tensor,
+                matrix: torch.Tensor) -> torch.Tensor:
+        """Tell each neuron how much it argued for the chosen command: (copies, 2, half).
 
-        The message travels back along the forward connections, one region at a time. It
-        carries the ID of the region that sent it, so a receiver puts every sender on the
-        same scale instead of hearing only the loudest one. Real brains are not known to
-        send messages back along the same strengths; this is an assumption.
+        `chosen` is the command minus what the brain would have done on average. Each step
+        carries the message one connection further back. A silent neuron has no slope and
+        passes nothing on.
         """
-        region = self.readout.region
         half = self.brain.half_size
-        out = self.brain.neurons.bias.new_zeros(len(COMMANDS), 2, half)
-        out[..., region] = self.readout.weights
-        matrix = self.brain.synapses.matrix()
-        matrix = matrix.to_dense() if matrix.is_sparse else matrix
-        last = int(self.stage.max())
-        for receiver in range(last - 1, -1, -1):
-            mine = self.stage == receiver
-            messages = []
-            for sender in range(receiver + 1, last + 1):
-                theirs = self.stage == sender
-                back = out[..., theirs] @ matrix[theirs]
-                message = (back[..., :half] + back[..., half:].flip(1))[..., mine]
-                size = message.square().mean().sqrt()
-                if size > 0:
-                    messages.append(message / size)
-            if messages:
-                out[..., mine] = torch.stack(messages).sum(0)
-        return out
+        start = torch.zeros_like(slope)
+        start[..., self.readout.region] = torch.einsum(
+            "bc,csn->bsn", chosen, self.readout.weights)
+        told = start
+        for _ in range(self.message_steps):
+            back = (told * slope) @ matrix
+            told = start + back[..., :half] + back[..., half:].flip(1)
+        return told
 
-    def region_support(self, told: torch.Tensor, rate: torch.Tensor) -> torch.Tensor:
-        """Return how far each region argued for the chosen command: (copies, regions).
+    def blame(self, influence: torch.Tensor, credit: torch.Tensor) -> torch.Tensor:
+        """Return how much each neuron changes, from `right_share` up to 1.
 
-        1 means its activity matched the message it got back, and -1 the exact opposite.
+        `influence` is (decisions, copies, 2, half) and `credit` (decisions, copies, kinds).
+        A neuron was wrong when it argued for a command that turned out worse than usual,
+        or against one that turned out better. Blame only sets the size of a change, never
+        its direction, so praise and criticism weigh the same. The input regions only report
+        what the eyes see, so they are not judged and always change fully.
         """
-        out = told.new_zeros(len(told), len(self.blamed))
-        for region in self.blamed.nonzero()[:, 0].tolist():
-            mine = self.stage == region
-            message, active = told[..., mine].flatten(1), rate[..., mine].flatten(1)
-            out[:, region] = torch.nn.functional.cosine_similarity(message, active)
-        return out
-
-    def region_blame(self, support: torch.Tensor, credit: torch.Tensor) -> torch.Tensor:
-        """Return how much each region changes, 1 for the region that was most wrong.
-
-        A region was wrong if it argued for a command that turned out worse than expected,
-        or against one that turned out better. A region that was right still changes a
-        little: when only mistakes teach, every command loses strength until all fall silent.
-        """
-        if not self.judge_regions:
-            return torch.ones_like(support)
-        wrong = -credit.sign()[..., None] * support
-        eager = min(1.0, self.boredom / _FULL_BOREDOM)
-        right_share = self.right_share + (1 - self.right_share) * eager
-        change = wrong.clamp(min=0) - right_share * wrong.clamp(max=0)
-        return change / change.amax(-1, keepdim=True).clamp(min=1e-6)
+        wrong = total = 0.0
+        for kind in credit.unbind(-1):
+            effect = kind[..., None, None] * influence
+            wrong = wrong + (-effect).clamp(min=0).sum((0, 1, 2))
+            total = total + effect.abs().sum((0, 1, 2))
+        out = torch.ones_like(wrong)
+        for name, mine in self.brain.regions.items():
+            if name in INPUT_REGIONS:
+                continue
+            share = wrong[mine].sum() / total[mine].sum().clamp(min=1e-12)
+            region_error = (share / _FULL_REGION_ERROR).clamp(max=1)
+            neuron_error = wrong[mine] / wrong[mine].max().clamp(min=1e-12)
+            out[mine] = region_error * neuron_error.square()
+        return self.right_share + (1 - self.right_share) * out
 
     @torch.no_grad()
     def update(self, arena, decisions: int) -> float:
         """Learn while playing one run per arena copy and return the mean reward per run."""
         brain, neurons, half = self.brain, self.brain.neurons, self.brain.half_size
-        feedback, matrix = self.command_feedback(), brain.synapses.matrix()
+        matrix = brain.synapses.matrix()
+        dense = matrix.to_dense() if matrix.is_sparse else matrix
         observation = arena.reset()
         potential = brain.rest(arena.copies)
         smoothed = potential.new_zeros(len(self.speeds), arena.copies, 2, 2 * half)
         bias_smoothed = potential.new_zeros(len(self.speeds))
         speeds = self.speeds[:, None, None, None]
-        pushes, sources, constants, features, outcomes, supports = ([] for _ in range(6))
+        run = {name: [] for name in (
+            "pushes", "influence", "sources", "constants", "features", "rewards", "kinds")}
         learned, total = 0, 0.0
         learn_every = max(1, decisions // self.changes_per_run)
         curiosity = self.curiosity + _BORED_CURIOSITY * self.boredom
@@ -174,28 +150,28 @@ class TraceRL:
                 mean_rate += rate / BRAIN_STEPS
                 mean_slope += (1 - rate.square()) * (potential > 0) / BRAIN_STEPS
                 mean_smoothed += smoothed / BRAIN_STEPS
-            features.append(value_features(brain, mean_rate))
+            run["features"].append(value_features(brain, mean_rate))
             if decision == decisions or decision - learned == learn_every:
-                self._learn(pushes, sources, constants, features, outcomes, supports,
-                            learned)
-                feedback, matrix = self.command_feedback(), brain.synapses.matrix()
+                self._learn(run, learned)
+                matrix = brain.synapses.matrix()
+                dense = matrix.to_dense() if matrix.is_sparse else matrix
                 learned = decision
             if decision == decisions:
                 break
             policy = Categorical(logits=self.readout.logits(mean_rate))
             command = policy.sample()
             chosen = torch.nn.functional.one_hot(command, len(COMMANDS)) - policy.probs
-            told = torch.einsum("bc,csn->bsn", chosen, feedback)
-            pushes.append(told * mean_slope)
-            supports.append(self.region_support(told, mean_rate))
-            sources.append(mean_smoothed)
-            constants.append(bias_smoothed.clone())
+            told = self.message(chosen, mean_slope, dense)
+            run["pushes"].append(told * mean_slope)
+            run["influence"].append(told * mean_rate)
+            run["sources"].append(mean_smoothed)
+            run["constants"].append(bias_smoothed.clone())
             observation, reward = arena.step(command.numpy())
             reward = torch.as_tensor(reward, dtype=torch.float32)
             total += reward.mean().item()
             # Rarely chosen commands feel a little better, so no habit locks in early.
-            reward = reward - curiosity * policy.log_prob(command)
-            outcomes.append(torch.stack((reward, torch.zeros_like(reward)), 1))
+            run["rewards"].append(reward - curiosity * policy.log_prob(command))
+            run["kinds"].append(torch.as_tensor(arena.kinds, dtype=torch.float32))
         self._judge_results(total / decisions, arena.satisfying_reward)
         return total
 
@@ -212,49 +188,63 @@ class TraceRL:
         if self.adapt_alertness:
             self.alertness = max(_MIN_ALERTNESS, 0.7 * self.alertness + 0.3 * shift)
 
-    def _learn(self, pushes, sources, constants, features, outcomes, supports,
-               start: int) -> None:
-        """Apply the surprises since decision `start` to the traces of the whole run."""
-        half, synapses, neurons = self.brain.half_size, self.brain.synapses, self.brain.neurons
-        features = torch.stack(features)
-        expected = features[start:] @ self.value.T
+    def _credit(self, outcomes: torch.Tensor, expected: torch.Tensor,
+                start: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the surprises since decision `start` and what they give each decision.
+
+        `outcomes` holds one entry per decision of the run and `expected` one more.
+        """
         # Surprise: what came, plus what is expected now, minus what was expected before.
-        surprise = (torch.stack(outcomes[start:]) + self.discount * expected[1:]
-                    - expected[:-1])
+        surprise = outcomes[start:] + self.discount * expected[start + 1:] - expected[start:-1]
         # A fading trace meets later surprises too, each one weighted by the fading.
-        credit = surprise.new_empty(len(outcomes), *surprise.shape[1:])
-        running = torch.zeros_like(surprise[0])
+        credit = torch.empty_like(outcomes)
+        running = torch.zeros_like(outcomes[0])
         for decision in reversed(range(len(outcomes))):
             running = self.discount * self.trace_decay * running
             if decision >= start:
                 running = running + surprise[decision - start]
             credit[decision] = running
+        return surprise, credit
 
-        push, constant = torch.stack(pushes), torch.stack(constants)[:, self.speed_of]
-        source = torch.stack(sources, 1)
-        change = torch.zeros_like(synapses.strength)
-        bias_change = torch.zeros_like(neurons.bias)
-        for signal in range(len(SIGNALS)):
-            if not credit[..., signal].any():
-                continue
-            blame = self.region_blame(torch.stack(supports), credit[..., signal])
-            weighted = push * (credit[..., signal, None] * blame[..., self.stage])[:, :, None]
-            mine = self.bias_signal == signal
-            bias_change[mine] = torch.einsum("tbsn,tn->n", weighted, constant)[mine]
-            for number, smooth in enumerate(source):
-                chosen = (self.synapse_signal == signal) & (
-                    self.speed_of[self.target] == number)
-                if chosen.any():
-                    total = weighted.reshape(-1, half).T @ smooth.reshape(-1, 2 * half)
-                    change[chosen] = total[self.target[chosen], self.source[chosen]]
-        value_change = torch.einsum("tbk,tbf->kf", credit, features[:-1])
+    def _learn(self, run: dict[str, list[torch.Tensor]], start: int) -> None:
+        """Apply the surprises since decision `start` to the traces of the whole run."""
+        half, synapses, neurons = self.brain.half_size, self.brain.synapses, self.brain.neurons
+        features = torch.stack(run["features"])
+        surprise, credit = self._credit(
+            torch.stack(run["rewards"]), features @ self.value, start)
+        weighted = torch.stack(run["pushes"]) * credit[..., None, None]
+        constant = torch.stack(run["constants"])[:, self.speed_of]
+        bias_change = torch.einsum("tbsn,tn->n", weighted, constant)
+        change = torch.empty_like(synapses.strength)
+        flat = weighted.reshape(-1, half).T
+        for number, smooth in enumerate(torch.stack(run["sources"], 1)):
+            chosen = self.speed_of[self.target] == number
+            if chosen.any():
+                total = flat @ smooth.reshape(-1, 2 * half)
+                change[chosen] = total[self.target[chosen], self.source[chosen]]
+        value_change = torch.einsum("tb,tbf->f", credit, features[:-1])
+        size = self._blame_by_kind(run, features, start) if self.judge_neurons else None
 
-        scale = 1 / surprise[..., 0].numel()
+        scale = 1 / surprise.numel()
         # `weight` may store a magnitude, so turn the change into a change of `strength`.
         facing = torch.where(synapses.sign == 0, 1.0, synapses.sign * synapses.strength.sign())
         synapses.strength.grad = -scale * change * facing
         neurons.bias.grad = -scale * bias_change
         self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
+        before = synapses.strength.clone(), neurons.bias.clone()
         self.optimizer.step()
+        if size is not None:
+            # Adam evens out constant factors, so blame has to scale the finished step.
+            synapses.strength.copy_(before[0] + size[self.target] * (synapses.strength - before[0]))
+            neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
         self.value.grad = -scale * value_change
         self.value_optimizer.step()
+
+    def _blame_by_kind(self, run, features: torch.Tensor, start: int) -> torch.Tensor:
+        """Judge the neurons by every kind of reward, then update what is usual for each."""
+        surprise, credit = self._credit(
+            torch.stack(run["kinds"]), features @ self.usual.T, start)
+        seen = features[start:-1]
+        self.usual += _USUAL_RATE * torch.einsum(
+            "tbk,tbf->kf", surprise, seen) / seen.square().sum()
+        return self.blame(torch.stack(run["influence"]), credit)

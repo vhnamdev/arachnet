@@ -6,7 +6,9 @@ import torch
 
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS, MotorDecoder
-from training.arena import HALF_VIEW_RAD, TURN_RAD_S, DECISION_S, HuntArena, NearFarArena, TurnArena
+from training.arena import (
+    DECISION_S, HALF_VIEW_RAD, REWARD_KINDS, TURN_RAD_S, HuntArena, NearFarArena, TurnArena,
+)
 from training.policy import TEMPERATURE, CommandReadout, make_brain, make_encoder, measure
 from training.ppo import PPO
 from training.trace_rl import TraceRL
@@ -41,8 +43,8 @@ def test_walking_forward_shortens_the_distance_to_an_object_ahead(brain):
 def test_reward_needs_the_object_in_view(brain):
     arena = TurnArena(2, make_encoder(brain), 0)
     place(arena, np.array([0.0, HALF_VIEW_RAD + 0.1]))
-    _, reward = arena.step(np.zeros(2, dtype=int))
-    assert reward.tolist() == [1.0, 0.0]
+    arena.step(np.zeros(2, dtype=int))
+    assert arena.kinds[:, REWARD_KINDS.index("lesson")].tolist() == [1.0, 0.0]
 
 
 def test_the_hand_written_rule_solves_the_arena(brain):
@@ -60,31 +62,52 @@ def test_training_scores_match_the_motor_decoder(brain):
     assert math.isfinite(TEMPERATURE)
 
 
-def test_only_the_wrong_region_changes_fully(brain):
-    learner = TraceRL(brain, right_share=0.3)
-    support = torch.tensor([[0.5, -0.5, 0.0]])
-    worse = learner.region_blame(support, torch.tensor([-1.0]))
-    better = learner.region_blame(support, torch.tensor([1.0]))
-    assert torch.allclose(worse, torch.tensor([[1.0, 0.3, 0.0]]))
-    assert torch.allclose(better, torch.tensor([[0.3, 1.0, 0.0]]))
-
-
-def test_messages_are_mirrored_between_the_two_sides(brain):
-    feedback = TraceRL(brain).command_feedback()
-    assert torch.allclose(feedback[:, 1], feedback[[0, 1, 2, 4, 3], 0], atol=1e-5)
-
-
-def test_the_message_follows_the_real_effect_on_the_command(brain):
-    """One sender above, so the ID scaling keeps the direction of the exact gradient."""
+def test_the_message_is_the_real_effect_of_active_neurons_on_the_command(brain):
+    """Compare with the exact gradient of a brain that settles for as many steps."""
     learner, half = TraceRL(brain), brain.half_size
-    action, output = brain.regions["action_selection"], brain.regions["descending"]
-    rates = torch.zeros(1, 2, half, requires_grad=True)
-    current = brain.synapses.current(brain.synapses.matrix(), rates)
-    readout = learner.readout.weights[COMMANDS.index("turn_left")]
-    (current[0][:, output] * readout).sum().backward()
-    exact = rates.grad[0][:, action].flatten()
-    message = learner.command_feedback()[COMMANDS.index("turn_left")][:, action].flatten()
-    assert torch.cosine_similarity(message, exact, dim=0) > 0.999
+    generator = torch.Generator().manual_seed(0)
+    slope = torch.rand(3, 2, half, generator=generator).round()
+    chosen = torch.randn(3, len(COMMANDS), generator=generator)
+    matrix = brain.synapses.matrix().detach()
+    push = torch.zeros(3, 2, half, requires_grad=True)
+    potential = push
+    for _ in range(learner.message_steps):
+        potential = push + brain.synapses.current(matrix, slope * potential)
+    rates = (slope * potential)[..., brain.regions["descending"]]
+    drives = torch.einsum("csn,bsn->bc", learner.readout.weights, rates)
+    (drives * chosen).sum().backward()
+    dense = matrix.to_dense() if matrix.is_sparse else matrix
+    message = learner.message(chosen, slope, dense)
+    # The message is about the neuron's rate, and its slope links potential to rate.
+    assert torch.allclose(message * slope, push.grad, rtol=1e-3, atol=1e-5)
+    mirrored = learner.message(chosen[:, [0, 1, 2, 4, 3]], slope.flip(1), dense)
+    assert torch.allclose(mirrored, message.flip(1), rtol=1e-3, atol=1e-5)
+
+
+def test_blame_judges_the_region_first_and_then_squares_each_neuron(brain):
+    learner = TraceRL(brain, right_share=0.0)
+    influence = torch.zeros(1, 1, 2, brain.half_size)
+    wrong, right = brain.regions["arcuate_body"], brain.regions["action_selection"]
+    influence[..., wrong] = 1.0
+    influence[..., wrong.start] = 2.0
+    influence[..., right] = -1.0
+    # Everything the first region argued for turned out worse than usual.
+    size = learner.blame(influence, torch.full((1, 1, 1), -1.0))
+    assert size[wrong.start] == 1.0
+    assert torch.allclose(size[wrong][1:], torch.tensor(0.25))
+    assert (size[right] == 0).all()
+    assert (size[brain.regions["motion_input"]] == 1).all()
+    # Half of the influence was wrong, which is less than the share that counts in full.
+    influence[..., 1, wrong] *= -1
+    half_wrong = learner.blame(influence, torch.full((1, 1, 1), -1.0))
+    assert half_wrong[wrong.start] == pytest.approx(0.5 / 0.8)
+
+
+def test_one_kind_of_reward_cannot_hide_a_mistake_in_another(brain):
+    learner = TraceRL(brain, right_share=0.0)
+    influence, region = torch.ones(1, 1, 2, brain.half_size), brain.regions["arcuate_body"]
+    assert learner.blame(influence, torch.tensor([[[1.0]]]))[region].max() == 0
+    assert learner.blame(influence, torch.tensor([[[1.0, -1.0]]]))[region].min() > 0
 
 
 @pytest.mark.parametrize("method", [TraceRL, PPO])
@@ -98,13 +121,12 @@ def test_learning_keeps_signs_and_changes_strengths(brain, method):
     assert (brain.synapses.weight * brain.synapses.sign)[signed].min() >= 0
 
 
-def test_danger_regions_wait_for_a_danger_signal(brain):
+def test_reward_reaches_the_mushroom_body(brain):
     before = brain.synapses.strength.detach().clone()
-    learner = TraceRL(brain)
-    learner.update(TurnArena(8, make_encoder(brain), 0), 10)
+    TraceRL(brain).update(TurnArena(8, make_encoder(brain), 0), 10)
+    target, region = brain.synapses.index[0], brain.regions["mushroom_output"]
     changed = brain.synapses.strength != before
-    assert changed[learner.synapse_signal == 0].any()
-    assert not changed[learner.synapse_signal == 1].any()
+    assert changed[(target >= region.start) & (target < region.stop)].any()
 
 
 def test_alertness_falls_when_results_repeat_and_returns_when_they_change(brain):
@@ -122,9 +144,25 @@ def test_boredom_needs_poor_and_steady_results(brain):
         poor._judge_results(0.3, 0.6)
         good._judge_results(0.7, 0.6)
     assert good.boredom < 0.01 < poor.boredom
-    support, worse = torch.tensor([[0.5, -0.5]]), torch.tensor([-1.0])
-    assert torch.allclose(good.region_blame(support, worse), torch.tensor([[1.0, 0.3]]), atol=0.02)
-    assert torch.allclose(poor.region_blame(support, worse), torch.tensor([[1.0, 1.0]]))
+
+
+def test_every_kind_of_reward_is_reported_and_they_add_up(brain):
+    arena = NearFarArena(5, make_encoder(brain), 0)
+    arena.starts_near = np.zeros(5, dtype=bool)
+    # Behind on the left, behind on the left, at the edge of the view, far ahead, touching.
+    arena.position = np.array([
+        [-1.0, 0.5], [-1.0, 0.5],
+        1.0 * np.array([np.cos(HALF_VIEW_RAD - 0.01), np.sin(HALF_VIEW_RAD - 0.01)]),
+        [1.2, 0.0], [0.3, 0.0]])
+    arena.velocity = np.zeros((5, 2))
+    commands = ["turn_left", "turn_right", "turn_right", "stop", "stop"]
+    _, reward = arena.step(np.array([COMMANDS.index(name) for name in commands]))
+    kinds = dict(zip(REWARD_KINDS, arena.kinds.T))
+    assert np.allclose(sum(kinds.values()), reward)
+    assert kinds["turning"][0] == -kinds["turning"][1] > 0
+    assert (np.flatnonzero(kinds["losing"]) == [2]).all()
+    assert (np.flatnonzero(kinds["idling"]) == [3]).all()
+    assert (np.flatnonzero(kinds["touch"]) == [4]).all()
 
 
 def test_hunting_pays_for_waiting_nearby_but_not_for_touching(brain):
@@ -132,7 +170,8 @@ def test_hunting_pays_for_waiting_nearby_but_not_for_touching(brain):
     arena.position = np.array([[0.5, 0.0], [1.2, 0.0], [0.3, 0.0]])
     arena.velocity = np.zeros((3, 2))
     _, reward = arena.step(np.zeros(3, dtype=int))
-    assert reward[0] == 1.0 and 0 < reward[1] < 0.2 and reward[2] < 0
+    # Standing still far away costs more than seeing the object earns.
+    assert reward[0] == 1.0 and -0.2 < reward[1] < 0 and reward[2] < 0
 
 
 def test_the_hand_written_rule_hunts(brain):
@@ -145,5 +184,5 @@ def test_near_and_far_runs_want_different_commands(brain):
     near = arena.starts_near.copy()
     assert near.any() and not near.all() and arena.in_view.all()
     _, reward = arena.step(np.full(200, COMMANDS.index("stop")))
-    assert (reward[near] == 1).all() and (reward[~near] == 0).all()
+    assert (reward[near] == 1).all() and (reward[~near] < 0).all()
     assert measure(arena, arena.decisions - 1, lambda _: arena.rule())["success"] > 0.99
