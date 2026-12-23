@@ -105,3 +105,12 @@ def test_danger_regions_wait_for_a_danger_signal(brain):
     changed = brain.synapses.strength != before
     assert changed[learner.synapse_signal == 0].any()
     assert not changed[learner.synapse_signal == 1].any()
+
+
+def test_alertness_falls_when_results_repeat_and_returns_when_they_change(brain):
+    learner = TraceRL(brain)
+    for _ in range(40):
+        learner._adjust_alertness(0.7)
+    calm = learner.alertness
+    learner._adjust_alertness(0.3)
+    assert calm < 0.1 < learner.alertness

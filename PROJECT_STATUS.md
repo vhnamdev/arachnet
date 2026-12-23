@@ -31,7 +31,7 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Giữ cho luật học riêng không quên bài sau khi đã học được, rồi dạy tiếp bài tiến lại gần, đứng rình và tránh.
+Giúp luật học riêng thoát thói quen đi lùi, rồi dạy tiếp bài tiến lại gần, đứng rình và tránh.
 
 ## Lõi bộ não
 
@@ -75,18 +75,19 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 
 [Sân tập 2D](training/arena.py) có một robot và một vật nhỏ ở hướng bất kỳ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi lượt dài 8 giây, mỗi 0,2 giây não chọn một lệnh. Được 1 điểm khi vật nằm trong tầm camera, trừ 0,05 khi đổi lệnh.
 
-[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
+[Luật học riêng](training/trace_rl.py) chỉnh mỗi đường nối theo dấu vết × bất ngờ × lỗi của vùng, ngay trong lúc chơi. Lời nhắn về lệnh đã chọn mang ID vùng gửi. Vùng sai được chỉnh đủ mức, vùng đúng chỉnh bằng 0,3 mức đó. Nếu chỉ chỉnh vùng sai (mức 0) thì mọi nơ-ron đi xuống im dần và robot đứng yên. Mức chỉnh chung giảm khi điểm cả lượt lặp lại như thường lệ và tăng lại khi điểm thay đổi. Luật có thêm phần thưởng nhỏ cho lệnh hiếm được chọn. Lời nhắn đi ngược theo đúng độ mạnh đường nối là giả định. Tín hiệu nguy hiểm chưa có trong bài này nên thể nấm chưa học.
 
-[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Chấm trên 1.000 cảnh mới, 10 seed không dùng khi chỉnh tham số. Số trong bảng là trung vị (thấp nhất) của tỉ lệ giữ vật trong tầm nhìn suốt giây cuối.
+[Bài so sánh](experiments/brain_rl.py) cho [PPO](training/ppo.py) và luật riêng dạy cùng một não, cùng số lượt chơi và cùng 8 lần chỉnh mỗi 64 lượt. Tham số chỉnh trên seed 0–19, chấm trên seed 20–29 và 1.000 cảnh mới. Số trong bảng là tỉ lệ giữ vật trong tầm nhìn suốt giây cuối, theo thứ tự trung vị / trung bình / thấp nhất.
 
-| Số lượt chơi | Luật riêng | Luật riêng, không chấm lỗi vùng | PPO |
+| Cách | 768 lượt | 1.536 lượt | 3.072 lượt |
 |---|---|---|---|
-| 768 | **97,6%** (75,9%) | 94,1% (82,5%) | 34,8% (18,2%) |
-| 1.536 | 92,7% (58,7%) | 95,8% (59,1%) | 89,6% (24,2%) |
-| 2.304 | 94,5% (51,1%) | 94,8% (82,0%) | 98,0% (42,3%) |
-| 3.072 | 97,1% (37,3%) | 87,3% (62,0%) | **99,0%** (55,4%) |
+| Luật riêng | 84,7 / 79,6 / 36,0% | 98,6 / 81,3 / 36,0% | **99,2** / 85,0 / 35,8% |
+| Luật riêng, mức chỉnh không đổi | 79,4 / 74,8 / 35,9% | 93,4 / 79,3 / 36,3% | 85,5 / 80,7 / 36,3% |
+| Luật riêng, mức chỉnh giảm đều theo thời gian | 92,2 / 80,9 / 36,3% | 96,6 / 81,2 / 36,1% | 92,8 / 80,5 / 36,3% |
+| Luật riêng, không chấm lỗi vùng | 93,6 / 90,2 / 53,3% | 95,4 / 93,2 / 79,7% | 95,9 / **93,7** / **80,0%** |
+| PPO | 26,9 / 33,4 / 19,1% | 66,5 / 63,5 / 29,4% | 99,0 / 90,3 / 45,4% |
 
-Luật riêng học nhanh hơn, nhưng một số seed kém đi khi tập tiếp. PPO chậm hơn và cuối cùng tốt hơn. Chưa đủ căn cứ để nói chấm lỗi từng vùng giúp ích. [Số liệu](experiments/results/brain_rl_turning.csv)
+Ở seed 28 và 29, luật riêng kẹt với thói quen đi lùi mãi. Bản không chấm lỗi vùng không kẹt ở hai seed này. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
 
 # Chi tiết
 

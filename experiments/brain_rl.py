@@ -21,10 +21,24 @@ from training.trace_rl import TraceRL
 
 COPIES, DECISIONS = 64, 40
 CHECKPOINTS = (12, 24, 36, 48)
-SCENES, SCENE_SEED = 1000, 777_001
+SCENES, SCENE_SEED = 1000, 888_001
+
+
+class TimedTraceRL(TraceRL):
+    """Control: changes shrink with time alone, whatever the results are."""
+
+    batches = 0
+
+    def _adjust_alertness(self, reward: float) -> None:
+        self.batches += 1
+        self.alertness = 1 / (1 + self.batches / 8)
+
+
 METHODS = {
     "arachnet": TraceRL,
     "arachnet_all_regions": lambda brain: TraceRL(brain, judge_regions=False),
+    "arachnet_always_alert": lambda brain: TraceRL(brain, adapt_alertness=False),
+    "arachnet_timed": TimedTraceRL,
     "ppo": PPO,
 }
 
@@ -51,8 +65,8 @@ def run(job: tuple[str, int]) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--methods", nargs="+", choices=METHODS, default=list(METHODS))
-    parser.add_argument("--seeds", type=int, nargs="+", default=list(range(10, 20)))
-    parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--seeds", type=int, nargs="+", default=list(range(20, 30)))
+    parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--csv", type=Path)
     args = parser.parse_args()
     rows = []

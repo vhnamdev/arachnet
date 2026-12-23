@@ -1,12 +1,14 @@
 """ArachNet's own learning rule: every connection learns from its trace and a surprise.
 
-Four ingredients replace backpropagation through time:
+These ingredients replace backpropagation through time:
 1. Trace. A connection is marked when its source was active, its target could still
    respond, and the target pushed toward the command that was then chosen.
 2. Surprise. One broadcast number says whether things went better than expected.
 3. Blame. Every message carries the ID of its region, so each region is judged on its own:
    a region that was wrong changes fully and a region that was right only slightly.
-4. Change = trace x surprise x blame.
+4. Alertness. While whole runs keep turning out as usual, every change gets smaller. When
+   results shift, for better or worse, changes grow again (Pearce and Hall 1980).
+5. Change = trace x surprise x blame x alertness.
 
 The form follows reward-based e-prop (Bellec et al. 2020), adapted to rate neurons. Two
 surprise signals are kept apart: reward teaches the arcuate body and action selection,
@@ -25,6 +27,9 @@ from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
 
 
 SIGNALS = ("reward", "danger")
+# A shift of this much reward per decision makes the brain fully alert.
+_FULL_SHIFT = 0.15
+_MIN_ALERTNESS = 0.05
 _DANGER_REGIONS = ("mushroom_cells", "mushroom_output")
 
 
@@ -36,17 +41,19 @@ class TraceRL:
     moment, without keeping one trace per connection and arena copy.
     """
 
-    def __init__(self, brain: BrainNetwork, *, lr: float = 3e-3, value_lr: float = 0.02,
+    def __init__(self, brain: BrainNetwork, *, lr: float = 3e-3, value_lr: float = 0.03,
                  discount: float = 0.95, trace_decay: float = 0.9,
                  learn_every: int = 5, right_share: float = 0.3,
-                 judge_regions: bool = True, curiosity: float = 0.03):
+                 judge_regions: bool = True, curiosity: float = 0.03,
+                 adapt_alertness: bool = True):
         if learn_every < 1:
             raise ValueError("Learning needs at least one decision between changes")
         self.brain, self.readout = brain, CommandReadout(brain)
-        self.value_lr = value_lr
         self.discount, self.trace_decay = discount, trace_decay
         self.learn_every, self.judge_regions = learn_every, judge_regions
         self.right_share, self.curiosity = right_share, curiosity
+        self.lr, self.adapt_alertness = lr, adapt_alertness
+        self.alertness, self.usual_reward = 1.0, 0.0
         half, regions = brain.half_size, brain.regions
         self.target, self.source = brain.synapses.index
         # Sources are smoothed at the speed of their target, so keep one copy per speed.
@@ -72,6 +79,7 @@ class TraceRL:
             self.blamed[self.stage[regions[name].start]] = False
         self.value = torch.zeros(len(SIGNALS), value_features(brain, brain.rest()).shape[-1])
         self.optimizer = torch.optim.Adam(brain.parameters(), lr=lr)
+        self.value_optimizer = torch.optim.Adam([self.value], lr=value_lr)
 
     def command_feedback(self) -> torch.Tensor:
         """Return how each neuron is told which command was chosen: (commands, 2, half).
@@ -178,7 +186,15 @@ class TraceRL:
             # Rarely chosen commands feel a little better, so no habit locks in early.
             reward = reward - self.curiosity * policy.log_prob(command)
             outcomes.append(torch.stack((reward, torch.zeros_like(reward)), 1))
+        self._adjust_alertness(total / decisions)
         return total
+
+    def _adjust_alertness(self, reward: float) -> None:
+        """Compare the finished runs with what runs usually give."""
+        if self.adapt_alertness:
+            shift = min(1.0, abs(reward - self.usual_reward) / _FULL_SHIFT)
+            self.alertness = max(_MIN_ALERTNESS, 0.7 * self.alertness + 0.3 * shift)
+        self.usual_reward += 0.2 * (reward - self.usual_reward)
 
     def _learn(self, pushes, sources, constants, features, outcomes, supports,
                start: int) -> None:
@@ -222,5 +238,7 @@ class TraceRL:
         facing = torch.where(synapses.sign == 0, 1.0, synapses.sign * synapses.strength.sign())
         synapses.strength.grad = -scale * change * facing
         neurons.bias.grad = -scale * bias_change
+        self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
         self.optimizer.step()
-        self.value += self.value_lr * scale * value_change
+        self.value.grad = -scale * value_change
+        self.value_optimizer.step()
