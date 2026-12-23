@@ -74,10 +74,10 @@ def evaluate(brain: BrainNetwork, arena, decisions: int) -> dict[str, float]:
 
 
 def measure(arena, decisions: int, choose) -> dict[str, float]:
-    """Return the reward per run and how often the last second stays in view."""
-    observation, total, seen = arena.observe(), 0.0, []
+    """Return the reward per run and how often the last second succeeds."""
+    observation, total, success = arena.observe(), 0.0, []
     for _ in range(decisions):
         observation, reward = arena.step(choose(observation))
         total += reward.mean()
-        seen.append(arena.in_view)
-    return {"reward": total, "in_view_at_end": float(np.mean(np.all(seen[-5:], axis=0)))}
+        success.append(arena.succeeding)
+    return {"reward": total, "success": float(np.mean(np.mean(success[-5:], axis=0) >= arena.steady))}

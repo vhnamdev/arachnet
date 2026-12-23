@@ -16,6 +16,8 @@ DECISION_S = 0.2
 WALK_M_S = 0.125
 TURN_RAD_S = math.radians(23.5)
 HALF_VIEW_RAD = math.radians(38)
+# The same border between approaching and waiting as in `core.action_rules`.
+NEAR_M = 0.60
 
 _STEP_ERROR = 0.10
 _BEARING_ERROR_RAD = math.radians(0.3)
@@ -23,11 +25,22 @@ _DISTANCE_ERROR_M = 0.04
 _SPEED_ERROR_M_S = 0.01
 _WIDTH_ERROR_M = 0.025
 _MIN_DISTANCE_M = 0.30
+_TOUCH_M = 0.32
+_TOUCH_COST = 0.5
 _SWITCH_COST = 0.05
 
 
-class TurnArena:
-    """Reward each decision that ends with the object in the camera's view."""
+class Arena:
+    """Move the robot and the object. Each lesson adds its own scenes and reward."""
+
+    decisions: int
+    # Share of the last second that must succeed for a run to count as solved.
+    steady: float
+    # Mean reward per decision that a brain may be content with, about 84% of what the
+    # hand-written rule for the lesson earns.
+    satisfying_reward: float
+    distance_m: tuple[float, float]
+    speed_m_s: tuple[float, float]
 
     def __init__(self, copies: int, encoder: SensoryEncoder, seed: int):
         self.copies = copies
@@ -40,8 +53,8 @@ class TurnArena:
         bearing = rng.uniform(-math.pi, math.pi, count)
         course = rng.uniform(-math.pi, math.pi, count)
         # Both vectors are kept in the robot's own frame: forward, left.
-        self.position = rng.uniform(0.8, 2.0, count)[:, None] * _unit(bearing)
-        self.velocity = rng.uniform(0.0, 0.12, count)[:, None] * _unit(course)
+        self.position = rng.uniform(*self.distance_m, count)[:, None] * _unit(bearing)
+        self.velocity = rng.uniform(*self.speed_m_s, count)[:, None] * _unit(course)
         self.width = rng.uniform(0.08, 0.22, count)
         self._last = np.zeros(count, dtype=int)
         return self.observe()
@@ -49,6 +62,10 @@ class TurnArena:
     @property
     def bearing(self) -> np.ndarray:
         return np.arctan2(self.position[:, 1], self.position[:, 0])
+
+    @property
+    def distance(self) -> np.ndarray:
+        return np.linalg.norm(self.position, axis=1)
 
     @property
     def in_view(self) -> np.ndarray:
@@ -59,6 +76,7 @@ class TurnArena:
         scale = DECISION_S * (1 + _STEP_ERROR * self._rng.standard_normal(self.copies))
         walk = np.array([0, WALK_M_S, -WALK_M_S, 0, 0])[command] * scale
         turn = np.array([0, 0, 0, TURN_RAD_S, -TURN_RAD_S])[command] * scale
+        before = self.distance
         self.position = self.position + self.velocity * DECISION_S
         self.position[:, 0] -= walk
         cos, sin = np.cos(turn), np.sin(turn)
@@ -67,13 +85,13 @@ class TurnArena:
             vector[:] = np.stack((cos * x + sin * y, cos * y - sin * x), axis=1)
         distance = np.linalg.norm(self.position, axis=1, keepdims=True)
         self.position *= np.maximum(1.0, _MIN_DISTANCE_M / np.maximum(distance, 1e-6))
-        reward = self.in_view - _SWITCH_COST * (command != self._last)
+        reward = self._reward(command, before) - _SWITCH_COST * (command != self._last)
         self._last = command.copy()
         return self.observe(), reward
 
     def observe(self) -> dict[str, np.ndarray]:
         noise = self._rng.standard_normal((5, self.copies))
-        distance = np.linalg.norm(self.position, axis=1)
+        distance = self.distance
         closing = -(self.velocity * self.position).sum(1) / distance
         seen = self.in_view
         fields = {
@@ -91,10 +109,65 @@ class TurnArena:
         return self.encoder.encode_arrays(**{k: v[:, None] for k, v in fields.items()})
 
 
-def turn_by_rule(arena: TurnArena) -> np.ndarray:
-    """Return the hand-written reference: turn the short way until the object is in view."""
-    side = np.where(arena.bearing > 0, COMMANDS.index("turn_left"), COMMANDS.index("turn_right"))
-    return np.where(np.abs(arena.bearing) < 0.8 * HALF_VIEW_RAD, COMMANDS.index("stop"), side)
+class TurnArena(Arena):
+    """Lesson 1: get the object into the camera's view and keep it there."""
+
+    decisions = 40
+    steady = 1.0
+    satisfying_reward = 0.60
+    distance_m = (0.8, 2.0)
+    speed_m_s = (0.0, 0.12)
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        return self.in_view.astype(float)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return self.in_view
+
+    def rule(self) -> np.ndarray:
+        """Return the hand-written reference: turn the short way until it is in view."""
+        side = np.where(
+            self.bearing > 0, COMMANDS.index("turn_left"), COMMANDS.index("turn_right"))
+        seen = np.abs(self.bearing) < 0.8 * HALF_VIEW_RAD
+        return np.where(seen, COMMANDS.index("stop"), side)
+
+
+class HuntArena(Arena):
+    """Lesson 2: walk up to a small moving object, then stand still within reach of it.
+
+    The reward pays for outcomes: a little for seeing the object, more for getting closer
+    and most for waiting nearby. Backing off costs as much as coming closer earns.
+    Bumping into the object costs more.
+    """
+
+    decisions = 80
+    steady = 0.6
+    satisfying_reward = 0.42
+    distance_m = (0.8, 1.6)
+    speed_m_s = (0.02, 0.05)
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        gained = np.maximum(before, NEAR_M) - np.maximum(self.distance, NEAR_M)
+        closer = np.clip(gained / (WALK_M_S * DECISION_S), -1, 1)
+        near = self.in_view & (self.distance > _TOUCH_M) & (self.distance <= NEAR_M)
+        self._waiting = near & (command == COMMANDS.index("stop"))
+        reward = np.where(self._waiting, 1.0, 0.1 * self.in_view + 0.4 * closer)
+        return np.where(self.distance <= _TOUCH_M, -_TOUCH_COST, reward)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return self._waiting
+
+    def rule(self) -> np.ndarray:
+        """Return the hand-written reference: turn, walk up, stand still, make room."""
+        side = np.where(
+            self.bearing > 0, COMMANDS.index("turn_left"), COMMANDS.index("turn_right"))
+        near = self.distance < NEAR_M - 0.03
+        ahead = np.abs(self.bearing) < np.where(near, 0.8, 0.4) * HALF_VIEW_RAD
+        walk = np.where(near, COMMANDS.index("stop"), COMMANDS.index("forward"))
+        walk = np.where(self.distance < _TOUCH_M + 0.05, COMMANDS.index("backward"), walk)
+        return np.where(ahead, walk, side)
 
 
 def _unit(angle: np.ndarray) -> np.ndarray:

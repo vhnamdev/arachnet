@@ -33,15 +33,13 @@ SIGNALS = ("reward", "danger")
 # A shift of this much reward per decision makes the brain fully alert.
 _FULL_SHIFT = 0.15
 _MIN_ALERTNESS = 0.05
-# Reward per decision that satisfies the brain. It depends on the lesson.
-_SATISFYING_REWARD = 0.6
 _FULL_BOREDOM = 0.15
 _BORED_CURIOSITY = 0.3
 _DANGER_REGIONS = ("mushroom_cells", "mushroom_output")
 
 
 class TraceRL:
-    """Learn while playing: strengths change every `learn_every` decisions within a run.
+    """Learn while playing: strengths change several times within a run.
 
     Traces carry over from one change to the next. They are computed from the stored pushes
     and source activity, which gives exactly what each connection would collect moment by
@@ -50,14 +48,14 @@ class TraceRL:
 
     def __init__(self, brain: BrainNetwork, *, lr: float = 3e-3, value_lr: float = 0.03,
                  discount: float = 0.95, trace_decay: float = 0.9,
-                 learn_every: int = 5, right_share: float = 0.3,
+                 changes_per_run: int = 8, right_share: float = 0.3,
                  judge_regions: bool = True, curiosity: float = 0.03,
                  adapt_alertness: bool = True, can_be_bored: bool = True):
-        if learn_every < 1:
-            raise ValueError("Learning needs at least one decision between changes")
+        if changes_per_run < 1:
+            raise ValueError("Learning needs at least one change per run")
         self.brain, self.readout = brain, CommandReadout(brain)
         self.discount, self.trace_decay = discount, trace_decay
-        self.learn_every, self.judge_regions = learn_every, judge_regions
+        self.changes_per_run, self.judge_regions = changes_per_run, judge_regions
         self.right_share, self.curiosity = right_share, curiosity
         self.lr, self.adapt_alertness = lr, adapt_alertness
         self.can_be_bored = can_be_bored
@@ -157,6 +155,7 @@ class TraceRL:
         speeds = self.speeds[:, None, None, None]
         pushes, sources, constants, features, outcomes, supports = ([] for _ in range(6))
         learned, total = 0, 0.0
+        learn_every = max(1, decisions // self.changes_per_run)
         curiosity = self.curiosity + _BORED_CURIOSITY * self.boredom
 
         for decision in range(decisions + 1):
@@ -176,7 +175,7 @@ class TraceRL:
                 mean_slope += (1 - rate.square()) * (potential > 0) / BRAIN_STEPS
                 mean_smoothed += smoothed / BRAIN_STEPS
             features.append(value_features(brain, mean_rate))
-            if decision == decisions or decision - learned == self.learn_every:
+            if decision == decisions or decision - learned == learn_every:
                 self._learn(pushes, sources, constants, features, outcomes, supports,
                             learned)
                 feedback, matrix = self.command_feedback(), brain.synapses.matrix()
@@ -197,16 +196,16 @@ class TraceRL:
             # Rarely chosen commands feel a little better, so no habit locks in early.
             reward = reward - curiosity * policy.log_prob(command)
             outcomes.append(torch.stack((reward, torch.zeros_like(reward)), 1))
-        self._judge_results(total / decisions)
+        self._judge_results(total / decisions, arena.satisfying_reward)
         return total
 
-    def _judge_results(self, reward: float) -> None:
+    def _judge_results(self, reward: float, satisfying: float) -> None:
         """Compare the finished runs with what runs usually give."""
         shift = min(1.0, abs(reward - self.usual_reward) / _FULL_SHIFT)
         self.usual_reward += 0.2 * (reward - self.usual_reward)
         self._adjust_alertness(shift)
         if self.can_be_bored:
-            unmet = max(0.0, 1 - self.usual_reward / _SATISFYING_REWARD)
+            unmet = max(0.0, 1 - self.usual_reward / satisfying)
             self.boredom = 0.7 * self.boredom + 0.3 * unmet * (1 - shift)
 
     def _adjust_alertness(self, shift: float) -> None:

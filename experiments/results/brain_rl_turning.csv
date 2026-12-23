@@ -1,4 +1,4 @@
-method,seed,training_runs,in_view_at_end,reward
+method,seed,training_runs,success,reward
 arachnet,30,768,0.984,26.629
 arachnet,30,1536,0.586,18.67
 arachnet,30,2304,0.824,23.617

@@ -6,7 +6,7 @@ import torch
 
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS, MotorDecoder
-from training.arena import HALF_VIEW_RAD, TURN_RAD_S, DECISION_S, TurnArena, turn_by_rule
+from training.arena import HALF_VIEW_RAD, TURN_RAD_S, DECISION_S, HuntArena, TurnArena
 from training.policy import TEMPERATURE, CommandReadout, make_brain, make_encoder, measure
 from training.ppo import PPO
 from training.trace_rl import TraceRL
@@ -47,7 +47,7 @@ def test_reward_needs_the_object_in_view(brain):
 
 def test_the_hand_written_rule_solves_the_arena(brain):
     arena = TurnArena(200, make_encoder(brain), 3)
-    assert measure(arena, 40, lambda _: turn_by_rule(arena))["in_view_at_end"] > 0.98
+    assert measure(arena, 40, lambda _: arena.rule())["success"] > 0.98
 
 
 def test_training_scores_match_the_motor_decoder(brain):
@@ -110,18 +110,31 @@ def test_danger_regions_wait_for_a_danger_signal(brain):
 def test_alertness_falls_when_results_repeat_and_returns_when_they_change(brain):
     learner = TraceRL(brain)
     for _ in range(40):
-        learner._judge_results(0.7)
+        learner._judge_results(0.7, 0.6)
     calm = learner.alertness
-    learner._judge_results(0.3)
+    learner._judge_results(0.3, 0.6)
     assert calm < 0.1 < learner.alertness
 
 
 def test_boredom_needs_poor_and_steady_results(brain):
     poor, good = TraceRL(brain), TraceRL(brain)
     for _ in range(40):
-        poor._judge_results(0.3)
-        good._judge_results(0.7)
+        poor._judge_results(0.3, 0.6)
+        good._judge_results(0.7, 0.6)
     assert good.boredom < 0.01 < poor.boredom
     support, worse = torch.tensor([[0.5, -0.5]]), torch.tensor([-1.0])
     assert torch.allclose(good.region_blame(support, worse), torch.tensor([[1.0, 0.3]]), atol=0.02)
     assert torch.allclose(poor.region_blame(support, worse), torch.tensor([[1.0, 1.0]]))
+
+
+def test_hunting_pays_for_waiting_nearby_but_not_for_touching(brain):
+    arena = HuntArena(3, make_encoder(brain), 0)
+    arena.position = np.array([[0.5, 0.0], [1.2, 0.0], [0.3, 0.0]])
+    arena.velocity = np.zeros((3, 2))
+    _, reward = arena.step(np.zeros(3, dtype=int))
+    assert reward[0] == 1.0 and 0 < reward[1] < 0.2 and reward[2] < 0
+
+
+def test_the_hand_written_rule_hunts(brain):
+    arena = HuntArena(200, make_encoder(brain), 3)
+    assert measure(arena, arena.decisions, lambda _: arena.rule())["success"] > 0.75

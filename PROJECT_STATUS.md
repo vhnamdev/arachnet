@@ -31,7 +31,7 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Dạy tiếp bài tiến lại gần, đứng rình và tránh.
+Giúp não học được cách đứng lại khi đã tới gần (bài 2), rồi dạy bài tránh.
 
 ## Lõi bộ não
 
@@ -87,6 +87,8 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 | PPO | 22,6 / 28,4 / 13,5% | 48,6 / 52,4 / 22,1% | **98,1** / 86,0 / 36,7% |
 
 Trên seed 28 và 29, là hai seed từng kẹt với thói quen đi lùi, bản biết chán thoát được, còn chỉ tăng tò mò thì chưa đủ. Luật riêng đạt gần mức tốt nhất ngay ở 768 lượt và sau đó một số seed còn dao động. Mười seed là quá ít để kết luận về các chênh lệch nhỏ. [Số liệu](experiments/results/brain_rl_turning.csv)
+
+**Bài 2, tiến lại gần rồi đứng rình, chưa học được.** Trong [sân tập bài 2](training/arena.py), vật nhỏ cách 0,8 đến 1,6 m và đi 2 đến 5 cm/s. Mỗi lượt 16 giây, điểm cao nhất khi đứng yên trong khoảng 32 đến 60 cm. Luật viết tay thành công khoảng 85%. Sau 2.048 lượt tập tiếp từ bài 1 (2 seed), cả luật riêng và PPO biết tiến lại gần nhưng không đứng lại, thành công 0%. Các phép thử này còn ít và chưa phải kết quả cuối.
 
 # Chi tiết
 
