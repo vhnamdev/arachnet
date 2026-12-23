@@ -5,7 +5,7 @@ Cập nhật: 23/12/2026
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong phần lõi: nơ-ron, dây nối và mạng 512 nơ-ron. Chưa nối với vision và robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong phần lõi 512 nơ-ron và phần nối vision vào não. Chưa huấn luyện theo hành động và chưa nối với robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,7 +31,7 @@ Cập nhật: 23/12/2026
 
 ## Việc tiếp theo
 
-Nối đầu ra vision vào hai vùng đầu vào của não. Sau đó đổi nơ-ron đi xuống thành lệnh cho LegController, rồi huấn luyện chọn quay lại nhìn, tiến tới, đứng rình hay tránh.
+Chốt cấu trúc bên trong thể nấm và thể vòng cung. Sau đó đổi nơ-ron đi xuống thành lệnh cho LegController, rồi huấn luyện chọn quay lại nhìn, tiến tới, đứng rình hay tránh.
 
 ## Lõi bộ não
 
@@ -45,6 +45,25 @@ Nối đầu ra vision vào hai vùng đầu vào của não. Sau đó đổi n�
 Bản 512 nơ-ron có **32.040** độ mạnh cần học. Trong [bài thử học](experiments/brain_learning.py), não nhớ bên và loại tín hiệu trong 0,4 giây sau khi tín hiệu tắt. Trên 1.000 mẫu chưa dùng khi học, cả hai seed đạt **100%** (đoán bừa là 12,5%). Mạng nối ngẫu nhiên cũng đạt **100%**, nên bài này chỉ xác nhận code học được, chưa cho thấy lợi ích của cấu trúc nhện. Tín hiệu trong bài là nhân tạo.
 
 Số nơ-ron từng vùng, hằng số thời gian, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
+
+## Nối vision vào não
+
+[Bộ mã hóa](interfaces/sensory.py) đổi từng vật trong bộ nhớ chung thành tín hiệu nơ-ron theo hướng. Vùng chuyển động nhận tốc độ, tốc độ lại gần, độ gần và bề rộng ở mọi hướng. Vùng chi tiết chỉ nhận mục tiêu đang nằm trong khung hình, gồm độ chắc chắn, độ nghi ngờ, độ gần và bề rộng.
+
+[Luật hành động](core/action_rules.py) dùng làm nhãn huấn luyện, xét theo thứ tự từ trên xuống:
+
+| Điều kiện | Hành động |
+|---|---|
+| Lao về phía robot từ 0,25 m/s, hoặc rộng hơn 30 cm | Tránh |
+| Ngoài khung hình, độ chắc chắn dưới 0,5, hoặc chưa đo được bề rộng | Quay lại nhìn |
+| Xa hơn 0,6 m | Tiến tới |
+| Từ 0,6 m trở lại | Đứng rình |
+
+Các ngưỡng là lựa chọn thiết kế, chưa có số liệu của *C. salei*.
+
+Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR nhiễu 1 cm, tư thế robot chính xác), sai số trung vị so với giá trị thật là 0,2° về hướng, 4,6 cm về khoảng cách, 0,005 m/s về tốc độ và 2,6 cm về bề rộng. Hành động suy từ số đo trùng với hành động suy từ giá trị thật ở **395/395** khung. Các cảnh này chỉ gặp "tiến tới" và "quay lại nhìn", chưa có cảnh cho "đứng rình" và "tránh". Trạng thái trong khung hình và độ chắc chắn lấy từ vision ở cả hai phía. [Bài đo](experiments/brain_inputs.py)
+
+**Giới hạn:** vật ngoài khung hình mà camera chưa từng thấy và không phải mục tiêu thì chưa được đưa vào não.
 
 # Chi tiết
 
@@ -124,7 +143,8 @@ Bộ nhớ bỏ dấu vết khi điểm tin cậy xuống dưới **0,22** hoặ
 ## Chạy lại
 
 ```bash
-arachenv/bin/python -m pytest tests/test_brain_core.py
+arachenv/bin/python -m pytest tests
+MUJOCO_GL=egl OMP_NUM_THREADS=1 arachenv/bin/python -m experiments.brain_inputs
 arachenv/bin/python -m experiments.brain_learning
 arachenv/bin/python -m experiments.brain_learning --shuffled
 MUJOCO_GL=egl OMP_NUM_THREADS=2 arachenv/bin/python -m simulation.autonomous_navigation --seconds 15
