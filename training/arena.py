@@ -34,7 +34,8 @@ _TURN_GUIDE = 0.2
 _LOSS_COST = 0.5
 _IDLE_COST = 0.2
 # Sensing the distance is off by a few centimeters, so the border itself is not judged.
-_BORDER_M = 0.05
+import os
+_BORDER_M = float(os.environ.get('BORDER', 0.05))
 
 # Every kind of reward and penalty, in the order of `Arena.kinds`. All lessons share the
 # same guides, so no lesson teaches against another.
