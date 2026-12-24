@@ -157,17 +157,17 @@ def test_reward_reaches_the_mushroom_body(brain):
 def test_alertness_falls_when_results_repeat_and_returns_when_they_change(brain):
     learner = TraceRL(brain)
     for _ in range(40):
-        learner._judge_results(0.7, 0.6)
+        learner._judge_results(1.0)
     calm = learner.alertness
-    learner._judge_results(0.3, 0.6)
+    learner._judge_results(0.3)
     assert calm < 0.1 < learner.alertness
 
 
 def test_boredom_needs_poor_and_steady_results(brain):
     poor, good = TraceRL(brain), TraceRL(brain)
     for _ in range(40):
-        poor._judge_results(0.3, 0.6)
-        good._judge_results(0.7, 0.6)
+        poor._judge_results(0.3)
+        good._judge_results(1.0)
     assert good.boredom < 0.01 < poor.boredom
 
 
@@ -175,13 +175,13 @@ def test_a_settling_brain_calms_down_only_in_the_lesson_that_goes_well(brain):
     learner = TraceRL(brain)
     for _ in range(40):
         learner.alertness, learner.usual_reward = learner.lessons.get("good", (1.0, 0.0))
-        learner._judge_results(0.7, 0.6)
+        learner._judge_results(1.0)
         learner.lessons["good"] = learner.alertness, learner.usual_reward
         learner.alertness, learner.usual_reward = learner.lessons.get("poor", (1.0, 0.0))
-        learner._judge_results(0.2, 0.6)
+        learner._judge_results(0.2)
         learner.lessons["poor"] = learner.alertness, learner.usual_reward
     assert learner.lessons["good"][0] == pytest.approx(0.05)
-    assert learner.lessons["poor"][0] == pytest.approx(1 - 0.2 / 0.6, abs=0.02)
+    assert learner.lessons["poor"][0] == pytest.approx(0.8, abs=0.02)
 
 
 def test_every_kind_of_reward_is_reported_and_they_add_up(brain):

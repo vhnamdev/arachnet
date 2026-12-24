@@ -45,9 +45,6 @@ class Arena:
     decisions: int
     # Share of the last second that must succeed for a run to count as solved.
     steady: float
-    # Mean reward per decision that a brain may be content with, 80 to 95% of what the
-    # hand-written rule for the lesson earns.
-    satisfying_reward: float
     # Only a lesson about making room still pays for the right answer while touching.
     pays_while_touching = False
     distance_m: tuple[float, float]
@@ -140,7 +137,6 @@ class TurnArena(Arena):
 
     decisions = 40
     steady = 1.0
-    satisfying_reward = 0.60
     distance_m = (0.8, 2.0)
     speed_m_s = (0.0, 0.12)
 
@@ -168,7 +164,6 @@ class DistanceArena(Arena):
 
     decisions = 16
     steady = 0.8
-    satisfying_reward = 0.75
     pays_while_touching = True
     distance_m = (1.1, 1.6)
     speed_m_s = (0.0, 0.02)
@@ -224,7 +219,6 @@ class HuntArena(Arena):
 
     decisions = 80
     steady = 0.6
-    satisfying_reward = 0.50
     distance_m = (0.8, 1.6)
     speed_m_s = (0.02, 0.05)
 

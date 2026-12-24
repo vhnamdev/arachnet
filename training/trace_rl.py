@@ -43,6 +43,8 @@ _MIN_ALERTNESS = 0.05
 # there is 0, which would keep a silent neuron silent forever (as in e-prop).
 _SILENT_SLOPE = 0.3
 _BORED_CURIOSITY = 0.3
+# Full marks for one decision. A brain is content only when it earns them all the time.
+_PERFECT_REWARD = 1.0
 # A region counts as entirely wrong once this share of its influence was wrong.
 _FULL_REGION_ERROR = 0.8
 # Learning speed of what is usual for each kind of reward.
@@ -197,15 +199,15 @@ class TraceRL:
             # Rarely chosen commands feel a little better, so no habit locks in early.
             run["rewards"].append(reward - curiosity * policy.log_prob(command))
             run["kinds"].append(torch.as_tensor(arena.kinds, dtype=torch.float32))
-        self._judge_results(total / decisions, arena.satisfying_reward)
+        self._judge_results(total / decisions)
         self.lessons[type(arena)] = self.alertness, self.usual_reward
         return total
 
-    def _judge_results(self, reward: float, satisfying: float) -> None:
+    def _judge_results(self, reward: float) -> None:
         """Compare the finished runs with what runs usually give."""
         shift = min(1.0, abs(reward - self.usual_reward) / _FULL_SHIFT)
         self.usual_reward += 0.2 * (reward - self.usual_reward)
-        unmet = max(0.0, 1 - self.usual_reward / satisfying)
+        unmet = max(0.0, 1 - self.usual_reward / _PERFECT_REWARD)
         self._adjust_alertness(max(shift, unmet) if self.settles else shift)
         if self.can_be_bored:
             self.boredom = 0.7 * self.boredom + 0.3 * unmet * (1 - shift)
