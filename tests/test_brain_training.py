@@ -248,6 +248,16 @@ def test_the_gru_baseline_is_as_large_as_the_brain_and_changes_when_it_learns(br
     assert torch.equal(untouched, brain.synapses.strength)
 
 
+def test_the_gru_itself_chooses_the_commands_it_learns_from(brain):
+    learner, arena, chosen = PPOGRU(brain), TurnArena(8, make_encoder(brain), 0), []
+    with torch.no_grad():
+        learner.policy.command.bias[COMMANDS.index("backward")] = 50.0
+    play = arena.step
+    arena.step = lambda command: (chosen.append(command.copy()), play(command))[1]
+    learner.update(arena, 5)
+    assert (np.stack(chosen) == COMMANDS.index("backward")).all()
+
+
 def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
     learner = PPOGRU(brain)
     drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in ("motion_input", "detail_input")]
