@@ -6,7 +6,7 @@ from torch.distributions import Categorical
 from core.network import BrainNetwork
 
 from .memory import Keeper
-from .policy import CommandReadout, as_drive, hold, value_features
+from .policy import CommandReadout, as_drive, brain_act, hold, value_features
 
 
 class PPO:
@@ -14,7 +14,8 @@ class PPO:
                  trace_decay: float = 0.9, clip: float = 0.2, entropy: float = 0.01,
                  epochs: int = 4, minibatches: int = 2):
         self.brain, self.readout = brain, CommandReadout(brain)
-        self.policy = brain
+        # The network that is trained is also the one that chooses commands while playing.
+        self.policy, self.act = brain, brain_act(brain)
         self.discount, self.trace_decay = discount, trace_decay
         self.clip, self.entropy = clip, entropy
         self.epochs, self.minibatches = epochs, minibatches
@@ -29,11 +30,6 @@ class PPO:
                               detail.repeat_interleave(steps, 1))
         mean = rates.unflatten(1, (-1, steps)).mean(2)
         return self.readout.logits(mean), self.value(value_features(self.brain, mean))[..., 0]
-
-    def act(self, drive, state):
-        """Return logits for one decision and the state that continues the run."""
-        rates, state = self.brain(*map(hold, drive), state)
-        return self.readout.logits(rates.mean(1)), state
 
     def update(self, arena, decisions: int) -> float:
         """Collect one run per arena copy, then improve the brain on it."""
