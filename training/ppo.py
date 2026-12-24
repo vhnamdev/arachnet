@@ -13,6 +13,7 @@ class PPO:
                  trace_decay: float = 0.9, clip: float = 0.2, entropy: float = 0.01,
                  epochs: int = 4, minibatches: int = 2):
         self.brain, self.readout = brain, CommandReadout(brain)
+        self.policy = brain
         self.discount, self.trace_decay = discount, trace_decay
         self.clip, self.entropy = clip, entropy
         self.epochs, self.minibatches = epochs, minibatches
@@ -28,15 +29,20 @@ class PPO:
         mean = rates.unflatten(1, (-1, steps)).mean(2)
         return self.readout.logits(mean), self.value(value_features(self.brain, mean))[..., 0]
 
+    def act(self, drive, state):
+        """Return logits for one decision and the state that continues the run."""
+        rates, state = self.brain(*map(hold, drive), state)
+        return self.readout.logits(rates.mean(1)), state
+
     def update(self, arena, decisions: int) -> float:
         """Collect one run per arena copy, then improve the brain on it."""
-        drives, commands, rewards, potential = [], [], [], None
+        drives, commands, rewards, state = [], [], [], None
         observation = arena.reset()
         with torch.no_grad():
             for _ in range(decisions):
                 drives.append(as_drive(observation))
-                rates, potential = self.brain(*map(hold, drives[-1]), potential)
-                command = Categorical(logits=self.readout.logits(rates.mean(1))).sample()
+                logits, state = self.act(drives[-1], state)
+                command = Categorical(logits=logits).sample()
                 observation, reward = arena.step(command.numpy())
                 commands.append(command)
                 rewards.append(torch.as_tensor(reward, dtype=torch.float32))
@@ -66,6 +72,6 @@ class PPO:
                         - self.entropy * policy.entropy().mean())
                 self.optimizer.zero_grad()
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.brain.parameters(), 0.5)
+                torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 0.5)
                 self.optimizer.step()
         return reward.sum(1).mean().item()

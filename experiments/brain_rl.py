@@ -13,7 +13,9 @@ from pathlib import Path
 import torch
 
 from core.connectivity import build_connectivity
+from interfaces.motor import COMMANDS
 from training.arena import HuntArena, NearFarArena, TurnArena
+from training.gru import PPOGRU
 from training.policy import evaluate, make_brain, make_encoder
 from training.ppo import PPO
 from training.trace_rl import TraceRL
@@ -32,6 +34,22 @@ class TimedTraceRL(TraceRL):
     def _adjust_alertness(self, shift: float) -> None:
         self.batches += 1
         self.alertness = 1 / (1 + self.batches / 8)
+
+
+class EProp(TraceRL):
+    """Control: reward-based e-prop with random feedback (Bellec et al. 2020).
+
+    Every neuron hears about the chosen command through fixed random weights. There is no
+    blame, no boredom and no change of alertness.
+    """
+
+    def __init__(self, brain):
+        super().__init__(brain, judge_neurons=False, can_be_bored=False,
+                         adapt_alertness=False, settles=False)
+        self.feedback = torch.randn(len(COMMANDS), 2, brain.half_size) / len(COMMANDS) ** 0.5
+
+    def message(self, chosen, slope, matrix):
+        return torch.einsum("bc,csn->bsn", chosen, self.feedback)
 
 
 class Untrained:
@@ -57,7 +75,9 @@ METHODS = {
     "arachnet_never_bored": lambda brain: TraceRL(brain, can_be_bored=False),
     "arachnet_always_alert": lambda brain: TraceRL(brain, adapt_alertness=False),
     "arachnet_timed": TimedTraceRL,
+    "eprop": EProp,
     "ppo": PPO,
+    "ppo_gru": PPOGRU,
     "untrained": Untrained,
 }
 
@@ -99,7 +119,7 @@ def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
         if batch % (batches // CHECKPOINTS) == 0:
             for name in names:
                 scenes = LESSONS[name](SCENES, encoder, scene_seed)
-                score = evaluate(brain, scenes, scenes.decisions)
+                score = evaluate(brain, scenes, scenes.decisions, getattr(learner, "act", None))
                 rows.append({"wiring": wiring, "method": method, "teaching": teaching, "seed": seed,
                              "training_runs": batch * COPIES, "scored_on": name,
                              "success": round(score["success"], 4),

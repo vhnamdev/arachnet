@@ -10,6 +10,7 @@ from training.arena import (
     DECISION_S, HALF_VIEW_RAD, REWARD_KINDS, TURN_RAD_S, HuntArena, NearFarArena, TurnArena,
 )
 from training.policy import TEMPERATURE, CommandReadout, make_brain, make_encoder, measure
+from training.gru import PPOGRU
 from training.ppo import PPO
 from training.trace_rl import TraceRL
 
@@ -199,3 +200,25 @@ def test_near_and_far_runs_want_different_commands(brain):
     _, reward = arena.step(np.full(200, COMMANDS.index("stop")))
     assert (reward[near] == 1).all() and (reward[~near] < 0).all()
     assert measure(arena, arena.decisions - 1, lambda _: arena.rule())["success"] > 0.99
+
+
+def test_the_gru_baseline_is_as_large_as_the_brain_and_changes_when_it_learns(brain):
+    learner = PPOGRU(brain)
+    size, budget = (sum(part.numel() for part in net.parameters()) for net in (learner.policy, brain))
+    assert 0.9 * budget < size <= budget
+    before = [part.detach().clone() for part in learner.policy.parameters()]
+    untouched = brain.synapses.strength.detach().clone()
+    learner.update(TurnArena(4, make_encoder(brain), 0), 6)
+    assert any((old != new).any() for old, new in zip(before, learner.policy.parameters()))
+    assert torch.equal(untouched, brain.synapses.strength)
+
+
+def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
+    learner = PPOGRU(brain)
+    drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in ("motion_input", "detail_input")]
+    whole, _ = learner._run(*drives)
+    state, steps = None, []
+    for step in range(5):
+        logits, state = learner.act([drive[:, step] for drive in drives], state)
+        steps.append(logits)
+    torch.testing.assert_close(torch.stack(steps, 1), whole)
