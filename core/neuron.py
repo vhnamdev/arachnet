@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 import math
+import os
 
 import torch
 from torch import nn
@@ -14,7 +15,7 @@ TIME_CONSTANTS_S = {
     "detail_input": 0.02,
     "mushroom_cells": 0.02,
     "mushroom_output": 0.04,
-    "arcuate_body": 0.20,
+    "arcuate_body": float(os.environ.get("ARC", 0.20)),
     "action_selection": 0.10,
     "descending": 0.04,
 }

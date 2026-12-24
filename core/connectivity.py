@@ -7,6 +7,7 @@ same side as its target, and an index of `half_size` or more is on the opposite 
 
 from dataclasses import dataclass, replace
 import math
+import os
 from typing import Literal
 
 import numpy as np
@@ -76,6 +77,8 @@ LINKS = (
     Link("action_selection", "action_selection", "assumed", crosses_midline=True),
     Link("action_selection", "descending", "assumed"),
 )
+if os.environ.get("DIRECT"):
+    LINKS += (Link("detail_input", "action_selection", "assumed"),)
 
 
 @dataclass(frozen=True)
