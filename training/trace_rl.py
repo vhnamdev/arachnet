@@ -33,7 +33,7 @@ from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
 
 # A shift of this much reward per decision makes the brain fully alert.
 _FULL_SHIFT = 0.15
-import os; SILENT = float(os.environ.get('SILENT', 0))
+import os; SILENT = float(os.environ.get('SILENT', 0)); BABBLE = float(os.environ.get('BABBLE', 0))
 _MIN_ALERTNESS = 0.05
 _BORED_CURIOSITY = 0.3
 # A region counts as entirely wrong once this share of its influence was wrong.
@@ -167,6 +167,8 @@ class TraceRL:
                 break
             policy = Categorical(logits=self.readout.logits(mean_rate))
             command = policy.sample()
+            if BABBLE:
+                command = torch.where(torch.rand(command.shape) < BABBLE, torch.randint(0, len(COMMANDS), command.shape), command)
             chosen = torch.nn.functional.one_hot(command, len(COMMANDS)) - policy.probs
             told = self.message(chosen, mean_slope, dense)
             run["pushes"].append(told * mean_slope)
