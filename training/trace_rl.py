@@ -33,6 +33,7 @@ from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
 
 # A shift of this much reward per decision makes the brain fully alert.
 _FULL_SHIFT = 0.15
+import os; SILENT = float(os.environ.get('SILENT', 0))
 _MIN_ALERTNESS = 0.05
 _BORED_CURIOSITY = 0.3
 # A region counts as entirely wrong once this share of its influence was wrong.
@@ -154,7 +155,7 @@ class TraceRL:
                 potential = neurons(potential, brain.synapses.current(matrix, rate) + external)
                 rate = neurons.rate(potential)
                 mean_rate += rate / BRAIN_STEPS
-                mean_slope += (1 - rate.square()) * (potential > 0) / BRAIN_STEPS
+                mean_slope += torch.where(potential > 0, 1 - rate.square(), SILENT * potential.clamp(max=0).exp()) / BRAIN_STEPS
                 mean_smoothed += smoothed / BRAIN_STEPS
             run["features"].append(value_features(brain, mean_rate))
             if decision == decisions or decision - learned == learn_every:
