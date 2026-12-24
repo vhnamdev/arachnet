@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from .connectivity import ACTIONS, INPUT_REGIONS, Connectivity, build_connectivity
-from .neuron import LeakyRateNeurons
+from .neuron import HOLD, LeakyRateNeurons
 from .synapse import MirroredSynapses
 
 
@@ -56,7 +56,7 @@ class BrainNetwork(nn.Module):
             external[..., self.regions["motion_input"]] = motion[:, step]
             external[..., self.regions["detail_input"]] = detail[:, step]
             current = self.synapses.current(matrix, self.neurons.rate(potential)) + external
-            potential = self.neurons(potential, current)
+            potential = self.neurons(potential, current, self.neurons.gate(external) if HOLD else None)
             rates.append(self.neurons.rate(potential))
         return torch.stack(rates, dim=1), potential
 

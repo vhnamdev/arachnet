@@ -9,6 +9,8 @@ import torch
 from torch import nn
 
 LEARN_SPEED = bool(int(os.environ.get('SPEED', 0)))
+# Share of its normal speed that the arcuate body keeps while nothing is sensed. 0: no gate.
+HOLD = float(os.environ.get('HOLD', 0))
 
 
 # Time constants are hand-set hyperparameters, not measurements from spiders.
@@ -40,6 +42,8 @@ class LeakyRateNeurons(nn.Module):
             if not math.isfinite(tau) or tau <= 0:
                 raise ValueError("Time constants must be finite and positive")
             step[region] = -math.expm1(-dt / tau)
+        arcuate = torch.zeros(len(step), dtype=torch.bool); arcuate[regions['arcuate_body']] = True
+        self.register_buffer('_arcuate', arcuate)
         self.learns_speed = LEARN_SPEED
         if LEARN_SPEED:
             fixed = torch.zeros(len(step), dtype=torch.bool)
@@ -56,8 +60,18 @@ class LeakyRateNeurons(nn.Module):
             return torch.where(self._fixed, self._start, torch.sigmoid(self.speed))
         return super().__getattr__(name)
 
-    def forward(self, potential: torch.Tensor, current: torch.Tensor) -> torch.Tensor:
-        return potential + self.step_fraction * (current + self.bias - potential)
+    def gate(self, external):
+        '''Per copy: 1 while something is sensed, down to HOLD when nothing is.'''
+        sensed = external.sum((-2, -1)).clamp(max=1)
+        return HOLD + (1 - HOLD) * sensed
+
+    def spread(self, gate):
+        '''Give the gate to the arcuate neurons only: (copies, 1, neurons).'''
+        return torch.where(self._arcuate, gate[:, None, None], 1.0)
+
+    def forward(self, potential, current, gate=None):
+        step = self.step_fraction if gate is None else self.step_fraction * self.spread(gate)
+        return potential + step * (current + self.bias - potential)
 
     @staticmethod
     def rate(potential: torch.Tensor) -> torch.Tensor:

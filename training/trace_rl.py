@@ -26,6 +26,7 @@ from torch.distributions import Categorical
 
 from core.connectivity import INPUT_REGIONS
 from core.network import BrainNetwork
+from core.neuron import HOLD
 from interfaces.motor import COMMANDS
 
 from .arena import REWARD_KINDS
@@ -40,6 +41,7 @@ _MIN_ALERTNESS = 0.05
 _SILENT_SLOPE = 0.3
 import os
 REPLAY = int(os.environ.get('REPLAY', 0)); CLIP = float(os.environ.get('CLIP', 0.2)); PARTS = int(os.environ.get('PARTS', 1))
+MEMORY = int(os.environ.get('MEMORY', 0)); MAX_AGE = 4
 _BORED_CURIOSITY = 0.3
 # A region counts as entirely wrong once this share of its influence was wrong.
 _FULL_REGION_ERROR = 0.8
@@ -81,10 +83,14 @@ class TraceRL:
         if self.learns_speed:
             taus = torch.logspace(-2, 0.3, 9)
             self.speeds = -torch.expm1(-brain.dt / taus).flip(0)
+            if HOLD:
+                self.speeds = self.speeds.repeat(2)
+                self.gated = torch.arange(18) >= 9
             self._mix_speeds()
         else:
             self.speeds, self.speed_of = torch.unique(
                 brain.neurons.step_fraction, return_inverse=True)
+            self.gated = self.speeds == brain.neurons.step_fraction[brain.regions['arcuate_body'].start]
         features = value_features(brain, brain.rest()).shape[-1]
         self.value = torch.zeros(features)
         self.usual = torch.zeros(len(REWARD_KINDS), features)
@@ -94,10 +100,13 @@ class TraceRL:
     @torch.no_grad()
     def _mix_speeds(self):
         '''Express every neuron's speed as a mix of the two nearest speeds with a trace.'''
-        mine = self.brain.neurons.step_fraction.detach().clamp(self.speeds[0], self.speeds[-1])
-        high = torch.searchsorted(self.speeds, mine).clamp(1, len(self.speeds) - 1)
+        grid = self.speeds[:9]
+        mine = self.brain.neurons.step_fraction.detach().clamp(grid[0], grid[-1])
+        high = torch.searchsorted(grid, mine).clamp(1, len(grid) - 1)
         low = high - 1
         part = (mine - self.speeds[low]) / (self.speeds[high] - self.speeds[low])
+        if HOLD:
+            low, high = (x + 9 * self.brain.neurons._arcuate for x in (low, high))
         self.mix = torch.zeros(len(self.speeds), len(mine))
         self.mix[low, torch.arange(len(mine))] = 1 - part
         self.mix[high, torch.arange(len(mine))] += part
@@ -153,7 +162,7 @@ class TraceRL:
         observation = arena.reset()
         potential = brain.rest(arena.copies)
         smoothed = potential.new_zeros(len(self.speeds), arena.copies, 2, 2 * half)
-        bias_smoothed = potential.new_zeros(len(self.speeds))
+        bias_smoothed = potential.new_zeros(len(self.speeds), len(potential))
         speed_trace = torch.zeros_like(potential)
         speeds = self.speeds[:, None, None, None]
         if self.settles:
@@ -169,18 +178,21 @@ class TraceRL:
             external = torch.zeros_like(potential)
             external[..., brain.regions["motion_input"]] = motion
             external[..., brain.regions["detail_input"]] = detail
+            gate = neurons.gate(external) if HOLD else external.new_ones(len(external))
+            gated_speeds = torch.where(self.gated[:, None], self.speeds[:, None] * gate, self.speeds[:, None])
+            spread = neurons.spread(gate)
             mean_rate, mean_slope = torch.zeros_like(potential), torch.zeros_like(potential)
             mean_smoothed = torch.zeros_like(smoothed)
             mean_speed, fraction = torch.zeros_like(potential), neurons.step_fraction
             for _ in range(BRAIN_STEPS):
                 rate = neurons.rate(potential)
-                smoothed += speeds * (torch.cat((rate, rate.flip(1)), -1) - smoothed)
-                bias_smoothed += self.speeds * (1 - bias_smoothed)
+                smoothed += gated_speeds[:, :, None, None] * (torch.cat((rate, rate.flip(1)), -1) - smoothed)
+                bias_smoothed += gated_speeds * (1 - bias_smoothed)
                 drive = brain.synapses.current(matrix, rate) + external
                 if self.learns_speed:
-                    speed_trace = speed_trace + (drive + neurons.bias - potential) - fraction * speed_trace
+                    speed_trace = speed_trace + spread * ((drive + neurons.bias - potential) - fraction * speed_trace)
                     mean_speed += speed_trace / BRAIN_STEPS
-                potential = neurons(potential, drive)
+                potential = neurons(potential, drive, gate)
                 rate = neurons.rate(potential)
                 mean_rate += rate / BRAIN_STEPS
                 mean_slope += _slope(potential, rate) / BRAIN_STEPS
@@ -209,13 +221,44 @@ class TraceRL:
             # Rarely chosen commands feel a little better, so no habit locks in early.
             run["rewards"].append(reward - curiosity * policy.log_prob(command))
             run["kinds"].append(torch.as_tensor(arena.kinds, dtype=torch.float32))
-        for _ in range(REPLAY):
-            self._replay(tape, run['rewards'], run['kinds'])
+        if MEMORY:
+            self._review(type(arena), tape, run)
+        else:
+            for _ in range(REPLAY):
+                self._replay(tape, run['rewards'], run['kinds'])
         self._judge_results(total / decisions, arena.satisfying_reward)
         self.lessons[type(arena)] = self.alertness, self.usual_reward
         return total
 
-    def _replay(self, tape, rewards, kinds):
+    def _review(self, lesson, tape, run):
+        '''Keep the most surprising runs for a while and practice them more often.'''
+        surprise, _ = self._credit(torch.stack(run['rewards']), torch.stack(run['features']) @ self.value, 0)
+        fresh = [torch.stack([x[i] for x in tape[:-1]]) for i in range(4)]
+        fresh += [torch.stack(run['rewards']), torch.stack(run['kinds']),
+                  torch.stack((tape[-1][0], tape[-1][1].new_zeros(1).expand_as(tape[-1][0])))[:1], tape[-1][1][None]]
+        matter, age = surprise.abs().mean(0), torch.zeros(surprise.shape[1])
+        if MEMORY == 2:  # control: keep and pick runs at random
+            matter = torch.rand_like(matter) * 1e-3 + 1
+        if not hasattr(self, 'kept'):
+            self.kept, self.reviewed = {}, []
+        if lesson in self.kept:
+            old, old_matter, old_age = self.kept[lesson]
+            fresh = [torch.cat((a, b), 1) for a, b in zip(fresh, old)]
+            matter, age = torch.cat((matter, old_matter)), torch.cat((age, old_age + 1))
+        # Importance fades with age, and what is too old is dropped however important it was.
+        weight = matter * 0.8 ** age * (age <= MAX_AGE)
+        for _ in range(REPLAY):
+            pick = torch.multinomial(weight, len(surprise[0]), replacement=False)
+            self.reviewed.append(float((age[pick] > 0).float().mean()))
+            motion, detail, command, before, rewards, kinds, last_motion, last_detail = (x[:, pick] for x in fresh)
+            relived = [*zip(motion, detail, command, before), (last_motion[0], last_detail[0], None, None)]
+            # Runs that are picked more often count less each time, so the lesson is not distorted.
+            fair = (weight[pick] ** -0.5); fair = fair / fair.mean()
+            self._replay(relived, list(rewards), list(kinds), fair)
+        best = weight.topk(len(surprise[0])).indices
+        self.kept[lesson] = [x[:, best] for x in fresh], matter[best], age[best]
+
+    def _replay(self, tape, rewards, kinds, fair=None):
         '''Relive the finished runs with the present strengths and learn from them again.'''
         brain, neurons, half = self.brain, self.brain.neurons, self.brain.half_size
         speeds = self.speeds[:, None, None, None]
@@ -224,7 +267,7 @@ class TraceRL:
             dense = matrix.to_dense() if matrix.is_sparse else matrix
             potential = brain.rest(len(part))
             smoothed = potential.new_zeros(len(self.speeds), len(part), 2, 2 * half)
-            bias_smoothed = potential.new_zeros(len(self.speeds))
+            bias_smoothed = potential.new_zeros(len(self.speeds), len(potential))
             speed_trace = torch.zeros_like(potential)
             run = {name: [] for name in ("pushes", "influence", "sources", "constants", "speeds", "features")}
             ratios = []
@@ -232,18 +275,21 @@ class TraceRL:
                 external = torch.zeros_like(potential)
                 external[..., brain.regions["motion_input"]] = motion[part]
                 external[..., brain.regions["detail_input"]] = detail[part]
+                gate = neurons.gate(external) if HOLD else external.new_ones(len(external))
+                gated_speeds = torch.where(self.gated[:, None], self.speeds[:, None] * gate, self.speeds[:, None])
+                spread = neurons.spread(gate)
                 mean_rate, mean_slope = torch.zeros_like(potential), torch.zeros_like(potential)
                 mean_smoothed = torch.zeros_like(smoothed)
                 mean_speed, fraction = torch.zeros_like(potential), neurons.step_fraction
                 for _ in range(BRAIN_STEPS):
                     rate = neurons.rate(potential)
-                    smoothed += speeds * (torch.cat((rate, rate.flip(1)), -1) - smoothed)
-                    bias_smoothed += self.speeds * (1 - bias_smoothed)
+                    smoothed += gated_speeds[:, :, None, None] * (torch.cat((rate, rate.flip(1)), -1) - smoothed)
+                    bias_smoothed += gated_speeds * (1 - bias_smoothed)
                     drive = brain.synapses.current(matrix, rate) + external
                     if self.learns_speed:
-                        speed_trace = speed_trace + (drive + neurons.bias - potential) - fraction * speed_trace
+                        speed_trace = speed_trace + spread * ((drive + neurons.bias - potential) - fraction * speed_trace)
                         mean_speed += speed_trace / BRAIN_STEPS
-                    potential = neurons(potential, drive)
+                    potential = neurons(potential, drive, gate)
                     rate = neurons.rate(potential)
                     mean_rate += rate / BRAIN_STEPS
                     mean_slope += _slope(potential, rate) / BRAIN_STEPS
@@ -258,7 +304,7 @@ class TraceRL:
                 run["sources"].append(mean_smoothed); run["speeds"].append(mean_speed); run["constants"].append(bias_smoothed.clone())
                 ratios.append((policy.log_prob(command[part]) - before[part]).exp())
             run["rewards"] = [r[part] for r in rewards]; run["kinds"] = [k[part] for k in kinds]
-            self._learn(run, 0, torch.stack(ratios))
+            self._learn(run, 0, torch.stack(ratios), None if fair is None else fair[part])
 
     def _judge_results(self, reward: float, satisfying: float) -> None:
         """Compare the finished runs with what runs usually give."""
@@ -291,7 +337,7 @@ class TraceRL:
             credit[decision] = running
         return surprise, credit
 
-    def _learn(self, run, start, ratio=None) -> None:
+    def _learn(self, run, start, ratio=None, fair=None) -> None:
         """Apply the surprises since decision `start` to the traces of the whole run."""
         half, synapses, neurons = self.brain.half_size, self.brain.synapses, self.brain.neurons
         features = torch.stack(run["features"])
@@ -301,10 +347,13 @@ class TraceRL:
         if ratio is not None:
             # What already moved far enough in the wanted direction is left alone.
             felt = credit * ~(((ratio > 1 + CLIP) & (credit > 0)) | ((ratio < 1 - CLIP) & (credit < 0)))
+        if fair is not None:
+            felt = felt * fair * ratio.clamp(max=1)
         weighted = torch.stack(run["pushes"]) * felt[..., None, None]
         constants = torch.stack(run["constants"])
-        constant = constants @ self.mix if self.learns_speed else constants[:, self.speed_of]
-        bias_change = torch.einsum("tbsn,tn->n", weighted, constant)
+        constants = constants.transpose(1, 2)
+        constant = constants @ self.mix if self.learns_speed else constants[..., self.speed_of]
+        bias_change = torch.einsum("tbsn,tbn->n", weighted, constant)
         change = torch.zeros_like(synapses.strength)
         flat = weighted.reshape(-1, half).T
         for number, smooth in enumerate(torch.stack(run["sources"], 1)):

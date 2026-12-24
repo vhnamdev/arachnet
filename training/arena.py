@@ -270,5 +270,45 @@ class HuntPracticeArena(HuntArena):
         return self.observe()
 
 
+class HiddenArena(TurnArena):
+    """Memory lesson: the object is sensed briefly, then nothing is sensed for two seconds.
+
+    It starts behind on one side. The time is just enough to get it into view for a brain that
+    keeps turning while it is hidden, and too short for one that stands still until it is back.
+    """
+
+    decisions = 24
+    satisfying_reward = 0.25
+    distance_m = (0.8, 1.6)
+    speed_m_s = (0.0, 0.02)
+    SHOWN, HIDDEN = 3, int(os.environ.get('GONE', 10))
+    remembers = True
+
+    def reset(self):
+        self.clock = 0
+        super().reset()
+        rng, count = self._rng, self.copies
+        bearing = np.radians(rng.uniform(85, 112, count)) * rng.choice([-1, 1], count)
+        self.position = self.distance[:, None] * _unit(bearing)
+        self._side = np.sign(bearing)
+        return self.observe()
+
+    def step(self, command):
+        self.clock += 1
+        return super().step(command)
+
+    def observe(self):
+        seen = super().observe()
+        if self.SHOWN <= self.clock < self.SHOWN + self.HIDDEN:
+            seen = {name: np.zeros_like(drive) for name, drive in seen.items()}
+        return seen
+
+    def rule(self):
+        turn = super().rule()
+        if not self.remembers and self.SHOWN <= self.clock < self.SHOWN + self.HIDDEN:
+            return np.zeros_like(turn)
+        return turn
+
+
 def _unit(angle: np.ndarray) -> np.ndarray:
     return np.stack((np.cos(angle), np.sin(angle)), axis=1)
