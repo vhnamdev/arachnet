@@ -7,11 +7,14 @@ import torch
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS, MotorDecoder
 from training.arena import (
-    DECISION_S, HALF_VIEW_RAD, REWARD_KINDS, TURN_RAD_S, HuntArena, NearFarArena, TurnArena,
+    DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, DistanceArena, HuntArena,
+    HuntPracticeArena, TurnArena,
 )
 from training.policy import TEMPERATURE, CommandReadout, make_brain, make_encoder, measure
+from training.gru import PPOGRU, gru_act
 from training.ppo import PPO
-from training.trace_rl import TraceRL
+from training.steady import SteadyCopy
+from training.trace_rl import TraceRL, _slope
 
 
 @pytest.fixture
@@ -160,8 +163,7 @@ def test_a_settling_brain_calms_down_only_in_the_lesson_that_goes_well(brain):
 
 
 def test_every_kind_of_reward_is_reported_and_they_add_up(brain):
-    arena = NearFarArena(5, make_encoder(brain), 0)
-    arena.starts_near = np.zeros(5, dtype=bool)
+    arena = HuntArena(5, make_encoder(brain), 0)
     # Behind on the left, behind on the left, at the edge of the view, far ahead, touching.
     arena.position = np.array([
         [-1.0, 0.5], [-1.0, 0.5],
@@ -192,10 +194,66 @@ def test_the_hand_written_rule_hunts(brain):
     assert measure(arena, arena.decisions, lambda _: arena.rule())["success"] > 0.75
 
 
-def test_near_and_far_runs_want_different_commands(brain):
-    arena = NearFarArena(200, make_encoder(brain), 0)
-    near = arena.starts_near.copy()
-    assert near.any() and not near.all() and arena.in_view.all()
-    _, reward = arena.step(np.full(200, COMMANDS.index("stop")))
-    assert (reward[near] == 1).all() and (reward[~near] < 0).all()
-    assert measure(arena, arena.decisions - 1, lambda _: arena.rule())["success"] > 0.99
+def test_the_distance_lesson_has_three_right_answers(brain):
+    arena = DistanceArena(4, make_encoder(brain), 0)
+    arena.starts_far = np.array([False, False, False, True])
+    # Too close, too close, near, far.
+    arena.position = np.array([[0.31, 0.0], [0.31, 0.0], [0.5, 0.0], [1.3, 0.0]])
+    arena.velocity = np.zeros((4, 2))
+    commands = ["stop", "backward", "stop", "forward"]
+    arena.step(np.array([COMMANDS.index(name) for name in commands]))
+    assert arena.kinds[:, REWARD_KINDS.index("lesson")].tolist() == [0.0, 1.0, 1.0, 1.0]
+
+
+def test_the_hand_written_rule_solves_the_distance_lesson(brain):
+    arena = DistanceArena(300, make_encoder(brain), 0)
+    assert arena.in_view.all() and 0.5 < (arena.distance < NEAR_M).mean() < 0.8
+    assert measure(arena, arena.decisions, lambda _: arena.rule())["success"] > 0.9
+
+
+def test_hunt_practice_starts_more_often_around_the_border(brain):
+    encoder = make_encoder(brain)
+    hunt, practice = HuntArena(1000, encoder, 0), HuntPracticeArena(1000, encoder, 0)
+    assert (hunt.distance < 0.8).sum() == 0
+    assert 0.3 < (practice.distance < 0.8).mean() < 0.6
+
+
+def test_a_silent_neuron_still_responds_a_little():
+    potential = torch.tensor([-3.0, -0.1, 0.5])
+    rate = torch.tanh(potential.clamp(min=0))
+    deep, shallow, active = _slope(potential, rate)
+    assert 0 < deep < shallow < 0.3
+    assert active == 1 - rate[2] ** 2
+
+
+def test_the_steady_copy_follows_slowly_and_leaves_the_learner_alone():
+    learning = torch.nn.Linear(2, 1, bias=False)
+    torch.nn.init.zeros_(learning.weight)
+    steady = SteadyCopy(learning, rate=0.25)
+    torch.nn.init.ones_(learning.weight)
+    steady.follow()
+    steady.follow()
+    assert torch.allclose(steady.network.weight, torch.tensor(1 - 0.75 ** 2))
+    assert (learning.weight == 1).all()
+
+
+def test_the_gru_baseline_is_as_large_as_the_brain_and_changes_when_it_learns(brain):
+    learner = PPOGRU(brain)
+    size, budget = (sum(part.numel() for part in net.parameters()) for net in (learner.policy, brain))
+    assert 0.9 * budget < size <= budget
+    before = [part.detach().clone() for part in learner.policy.parameters()]
+    untouched = brain.synapses.strength.detach().clone()
+    learner.update(TurnArena(4, make_encoder(brain), 0), 6)
+    assert any((old != new).any() for old, new in zip(before, learner.policy.parameters()))
+    assert torch.equal(untouched, brain.synapses.strength)
+
+
+def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
+    learner = PPOGRU(brain)
+    drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in ("motion_input", "detail_input")]
+    whole, _ = learner._run(*drives)
+    act, state, steps = gru_act(learner.policy), None, []
+    for step in range(5):
+        logits, state = act([drive[:, step] for drive in drives], state)
+        steps.append(logits)
+    torch.testing.assert_close(torch.stack(steps, 1), whole)

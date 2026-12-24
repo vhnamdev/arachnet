@@ -34,7 +34,8 @@ _TURN_GUIDE = 0.2
 _LOSS_COST = 0.5
 _IDLE_COST = 0.2
 # Sensing the distance is off by a few centimeters, so the border itself is not judged.
-_BORDER_M = 0.05
+import os
+_BORDER_M = float(os.environ.get('BORDER', 0.05))
 
 # Every kind of reward and penalty, in the order of `Arena.kinds`. All lessons share the
 # same guides, so no lesson teaches against another.
@@ -50,6 +51,8 @@ class Arena:
     # Mean reward per decision that a brain may be content with, 80 to 95% of what the
     # hand-written rule for the lesson earns.
     satisfying_reward: float
+    # Only a lesson about making room still pays for the right answer while touching.
+    pays_while_touching = False
     distance_m: tuple[float, float]
     speed_m_s: tuple[float, float]
 
@@ -106,7 +109,7 @@ class Arena:
         idle = np.isin(command, [COMMANDS.index("stop"), COMMANDS.index("backward")])
         touching = self.distance <= _TOUCH_M
         return np.stack((
-            np.where(touching, 0.0, self._reward(command, before)),
+            np.where(touching & (not self.pays_while_touching), 0.0, self._reward(command, before)),
             -_TOUCH_COST * touching,
             -_SWITCH_COST * (command != self._last),
             # Out of view, turning the short way pays and turning the long way costs.
@@ -159,34 +162,48 @@ class TurnArena(Arena):
         return np.where(seen, COMMANDS.index("stop"), side)
 
 
-class NearFarArena(Arena):
-    """Between lessons 1 and 2: stand still when the object is near, walk up when it is far.
+class DistanceArena(Arena):
+    """Between lessons 1 and 2: back off when too close, stand still when near, walk up when far.
 
-    The object is already in front, and no run crosses from far to near, so each run asks
-    for one of the two answers. Both answers pay the same.
+    The object is already in front, and each run mostly asks for one of the three answers.
+    All answers pay the same.
     """
 
     decisions = 16
     steady = 0.8
-    satisfying_reward = 0.80
+    satisfying_reward = 0.75
+    pays_while_touching = True
     distance_m = (1.1, 1.6)
-    speed_m_s = (0.0, 0.03)
+    speed_m_s = (0.0, 0.02)
 
-    _NEAR_START_M = (0.42, 0.52)
+    _TOO_CLOSE_START_M, _NEAR_START_M = (0.31, 0.36), (0.44, 0.54)
+    _APPROACH_M_S = (0.04, 0.08)
+    # Below the first distance only backing off is right, above the second only standing still.
+    _MAKE_ROOM_M = (0.35, 0.40)
     _BEARING_RAD = math.radians(20)
 
     def reset(self) -> dict[str, np.ndarray]:
         super().reset()
-        bearing = self._rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, self.copies)
-        self.starts_near = self._rng.random(self.copies) < 0.5
-        close = self._rng.uniform(*self._NEAR_START_M, self.copies)
-        distance = np.where(self.starts_near, close, self.distance)
+        rng, count = self._rng, self.copies
+        bearing = rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, count)
+        kind = rng.integers(0, 3, count)
+        self.starts_far = kind == 2
+        distance = np.choose(kind, [
+            rng.uniform(*self._TOO_CLOSE_START_M, count),
+            rng.uniform(*self._NEAR_START_M, count), self.distance])
         self.position = distance[:, None] * _unit(bearing)
+        # An object that starts too close keeps coming, so backing off stays the right answer.
+        toward = bearing + math.pi + rng.uniform(-0.4, 0.4, count)
+        speed = np.where(kind == 0, rng.uniform(*self._APPROACH_M_S, count),
+                         np.linalg.norm(self.velocity, axis=1))
+        self.velocity = speed[:, None] * _unit(toward)
         return self.observe()
 
     def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
-        wanted = np.where(self.starts_near, COMMANDS.index("stop"), COMMANDS.index("forward"))
-        self._right = command == wanted
+        only_back, only_stop = self._MAKE_ROOM_M
+        close = (((command == COMMANDS.index("backward")) & (before < only_stop))
+                 | ((command == COMMANDS.index("stop")) & (before > only_back)))
+        self._right = np.where(self.starts_far, command == COMMANDS.index("forward"), close)
         return self._right.astype(float)
 
     @property
@@ -194,8 +211,10 @@ class NearFarArena(Arena):
         return self._right
 
     def rule(self) -> np.ndarray:
-        return np.where(
-            self.distance < NEAR_M, COMMANDS.index("stop"), COMMANDS.index("forward"))
+        """Return the hand-written reference: make room, stand still or walk up."""
+        walk = np.where(self.distance < NEAR_M, COMMANDS.index("stop"), COMMANDS.index("forward"))
+        make_room = self.distance < np.mean(self._MAKE_ROOM_M)
+        return np.where(make_room, COMMANDS.index("backward"), walk)
 
 
 class HuntArena(Arena):
@@ -208,7 +227,7 @@ class HuntArena(Arena):
 
     decisions = 80
     steady = 0.6
-    satisfying_reward = 0.42
+    satisfying_reward = 0.50
     distance_m = (0.8, 1.6)
     speed_m_s = (0.02, 0.05)
 
@@ -232,6 +251,23 @@ class HuntArena(Arena):
         walk = np.where(near, COMMANDS.index("stop"), COMMANDS.index("forward"))
         walk = np.where(self.distance < _TOUCH_M + 0.05, COMMANDS.index("backward"), walk)
         return np.where(ahead, walk, side)
+
+
+class HuntPracticeArena(HuntArena):
+    """The hunt as it is trained: half of the runs start around the border between walking and
+    waiting, so the brain practices the hardest part more often. Scoring uses `HuntArena`."""
+
+    _BORDER_START_M = (0.40, 0.85)
+    _BEARING_RAD = math.radians(60)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        super().reset()
+        rng, count = self._rng, self.copies
+        at_border = rng.random(count) < 0.5
+        bearing = rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, count)
+        start = rng.uniform(*self._BORDER_START_M, count)[:, None] * _unit(bearing)
+        self.position = np.where(at_border[:, None], start, self.position)
+        return self.observe()
 
 
 def _unit(angle: np.ndarray) -> np.ndarray:

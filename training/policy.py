@@ -59,15 +59,29 @@ def value_features(brain: BrainNetwork, mean_rates: torch.Tensor) -> torch.Tenso
     return torch.cat((*parts, torch.ones_like(both[..., :1])), dim=-1)
 
 
+def brain_act(brain: BrainNetwork):
+    """Return a function from one drive and the brain's state to logits and the next state."""
+    readout = CommandReadout(brain)
+
+    def act(drive, state):
+        rates, state = brain(*map(hold, drive), state)
+        return readout.logits(rates.mean(1)), state
+
+    return act
+
+
 @torch.inference_mode()
-def evaluate(brain: BrainNetwork, arena, decisions: int) -> dict[str, float]:
-    """Always take the best-scoring command, without exploring."""
-    readout, potential = CommandReadout(brain), None
+def evaluate(brain: BrainNetwork, arena, decisions: int, act=None) -> dict[str, float]:
+    """Always take the best-scoring command, without exploring.
+
+    `act` replaces the brain for baselines that use another network.
+    """
+    act, state = act or brain_act(brain), None
 
     def choose(observation):
-        nonlocal potential
-        rates, potential = brain(*map(hold, as_drive(observation)), potential)
-        return readout.logits(rates.mean(1)).argmax(-1).numpy()
+        nonlocal state
+        logits, state = act(as_drive(observation), state)
+        return logits.argmax(-1).numpy()
 
     return measure(arena, decisions, choose)
 
