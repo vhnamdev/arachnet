@@ -1,5 +1,6 @@
 """Run a brain in many arenas at once and choose commands from its descending neurons."""
 
+import os
 import numpy as np
 import torch
 
@@ -55,6 +56,8 @@ class CommandReadout:
 def value_features(brain: BrainNetwork, mean_rates: torch.Tensor) -> torch.Tensor:
     """Sum the two sides, since a mirrored scene is worth the same, and add a constant."""
     both = mean_rates.sum(-2)
+    if os.environ.get('VALL'):
+        return torch.cat((both, torch.ones_like(both[..., :1])), dim=-1)
     parts = [both[..., brain.regions[name]] for name in VALUE_REGIONS]
     return torch.cat((*parts, torch.ones_like(both[..., :1])), dim=-1)
 
