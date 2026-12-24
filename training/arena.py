@@ -33,8 +33,6 @@ _SWITCH_COST = 0.05
 _TURN_GUIDE = 0.2
 _LOSS_COST = 0.5
 _IDLE_COST = 0.2
-# Sensing the distance is off by a few centimeters, so the border itself is not judged.
-_BORDER_M = 0.05
 
 # Every kind of reward and penalty, in the order of `Arena.kinds`. All lessons share the
 # same guides, so no lesson teaches against another.
@@ -114,7 +112,7 @@ class Arena:
             # Out of view, turning the short way pays and turning the long way costs.
             _TURN_GUIDE * np.where(was_seen, 0, turned * was_left),
             -_LOSS_COST * (was_seen & ~self.in_view),
-            -_IDLE_COST * (was_seen & idle & (before > NEAR_M + _BORDER_M)),
+            -_IDLE_COST * (was_seen & idle & (before > NEAR_M)),
         ), axis=1)
 
     def observe(self) -> dict[str, np.ndarray]:

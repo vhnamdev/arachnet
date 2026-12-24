@@ -189,6 +189,13 @@ def test_hunting_pays_for_waiting_nearby_but_not_for_touching(brain):
     assert reward[0] == 1.0 and -0.2 < reward[1] < 0 and reward[2] < 0
 
 
+def test_standing_still_just_outside_the_border_never_pays(brain):
+    arena = HuntArena(1, make_encoder(brain), 0)
+    arena.position, arena.velocity = np.array([[0.62, 0.0]]), np.zeros((1, 2))
+    _, reward = arena.step(np.zeros(1, dtype=int))
+    assert reward[0] < 0
+
+
 def test_the_hand_written_rule_hunts(brain):
     arena = HuntArena(200, make_encoder(brain), 3)
     assert measure(arena, arena.decisions, lambda _: arena.rule())["success"] > 0.75
