@@ -17,7 +17,8 @@ import torch
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS
 from training.arena import (
-    AvoidArena, DistanceArena, HuntArena, HuntPracticeArena, LostPreyArena, TurnArena)
+    AvoidArena, DistanceArena, HuntArena, HuntPracticeArena, LostPreyArena,
+    LostPreyPracticeArena, TurnArena)
 from training.gru import PPOGRU, gru_act
 from training.policy import brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
@@ -70,7 +71,7 @@ class Untrained:
 LESSONS = {"turn": TurnArena, "distance": DistanceArena, "avoid": AvoidArena,
            "lost_prey": LostPreyArena, "hunt": HuntArena}
 # Training scenes that differ from the ones used for scoring.
-PRACTICE = {"hunt": HuntPracticeArena}
+PRACTICE = {"hunt": HuntPracticeArena, "lost_prey": LostPreyPracticeArena}
 TEACHING = ("mixed", "one_by_one")
 # The controls keep the number, sign and starting strength of every input and only redraw where
 # it comes from: inside the same region, or anywhere in the brain.

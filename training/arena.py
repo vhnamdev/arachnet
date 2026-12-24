@@ -299,6 +299,7 @@ class LostPreyArena(Arena):
 
     def reset(self) -> dict[str, np.ndarray]:
         self._age = 0
+        self._seen_for = np.full(self.copies, self._SEEN_DECISIONS)
         super().reset()
         rng, count = self._rng, self.copies
         bearing = rng.uniform(*self._BEARING_RAD, count) * rng.choice([-1, 1], count)
@@ -307,14 +308,21 @@ class LostPreyArena(Arena):
 
     def step(self, command: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
         self._age += 1
+        self._bearing_before = self.bearing
         return super().step(command)
 
     def observe(self) -> dict[str, np.ndarray]:
-        seen = self._age < self._SEEN_DECISIONS
+        seen = (self._age < self._seen_for)[:, None, None]
         return {name: drive if name == "leg_input" else drive * seen
                 for name, drive in super().observe().items()}
 
     def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        if os.environ.get("DENSE") != "off":
+            # Every turn that brings the prey closer to straight ahead is right as well.
+            left, right = (command == COMMANDS.index(n) for n in ("turn_left", "turn_right"))
+            away = np.abs(self._bearing_before) > self._FACING_RAD
+            toward = np.where(self._bearing_before > 0, left, right)
+            return np.where(away, toward, command == COMMANDS.index("stop")).astype(float)
         return self.succeeding.astype(float)
 
     @property
@@ -326,6 +334,17 @@ class LostPreyArena(Arena):
         side = np.where(
             self.bearing > 0, COMMANDS.index("turn_left"), COMMANDS.index("turn_right"))
         return np.where(np.abs(self.bearing) < math.radians(5), COMMANDS.index("stop"), side)
+
+
+class LostPreyPracticeArena(LostPreyArena):
+    """The lost prey as it is trained: in half of the runs it vanishes later, at any moment of
+    the turn, so memories of every length are practiced. Scoring uses `LostPreyArena`."""
+
+    def reset(self) -> dict[str, np.ndarray]:
+        super().reset()
+        later = self._rng.integers(self._SEEN_DECISIONS, self.decisions, self.copies)
+        self._seen_for = np.where(self._rng.random(self.copies) < 0.5, later, self._SEEN_DECISIONS)
+        return self.observe()
 
 
 class HuntArena(Arena):
