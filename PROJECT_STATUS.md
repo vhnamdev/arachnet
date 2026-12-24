@@ -87,7 +87,17 @@ Bản **tự lắng** (`settles=True`, đang là tùy chọn) nhớ riêng đi�
 
 [Bài so sánh](experiments/brain_rl.py) cho luật riêng và [PPO](training/ppo.py) dạy cùng một não 512 nơ-ron, cùng số lượt chơi, cùng 8 lần chỉnh mỗi 64 lượt và cùng phần thưởng. Tham số chỉnh trên seed 0–9, chấm trên seed não 50–59 và 1.000 cảnh. Các cảnh chấm này cũng đã được dùng khi chọn bản nháp, nên số liệu cho bài báo cần chấm lại trên cảnh mới. Các bảng ghi trung vị / trung bình / thấp nhất của 10 seed.
 
-**Các bảng dưới đây đo trước khi lời nhắn đi ngược thời gian** và trước khi phần đoán điểm thưởng đọc toàn bộ não. Trên 12 seed thử nghiệm (6–17), hai thay đổi này đưa bài săn từ khoảng 52% lên 56,5% rồi 60,5%. Lần thay đổi sau tăng 4,0 điểm (khoảng tin cậy 95%: 1,1 đến 6,9). Khi não chỉ được hài lòng lúc đạt điểm tối đa thay vì ở mức 50 đến 75%, bài săn lên tiếp 66,2%, tăng 5,6 điểm (3,7 đến 7,5), cả 12 seed đều tăng. GRU dạy bằng PPO đạt 57,6 đến 61,7% tùy cách chấm, và vẫn hơn ở bài khoảng cách. Số liệu cho bài báo sẽ đo lại trên seed và cảnh mới.
+**Các bảng dưới đây đo trước khi lời nhắn đi ngược thời gian** và trước khi phần đoán điểm thưởng đọc toàn bộ não. Trên 12 seed thử nghiệm (6–17), hai thay đổi này đưa bài săn từ khoảng 52% lên 56,5% rồi 60,5%. Lần thay đổi sau tăng 4,0 điểm (khoảng tin cậy 95%: 1,1 đến 6,9). Khi não chỉ được hài lòng lúc đạt điểm tối đa thay vì ở mức 50 đến 75%, bài săn lên tiếp 66,2%, tăng 5,6 điểm (3,7 đến 7,5), cả 12 seed đều tăng. Số liệu cho bài báo sẽ đo lại trên seed và cảnh mới.
+
+**Bài khoảng cách từng có lỗi và đã sửa.** Trước đây vật quá gần luôn lao tới, còn vật ở khoảng cách đẹp gần như đứng yên, nên não trả lời theo tốc độ mà không cần đọc khoảng cách. Giờ hai loại có cùng dải tốc độ. Bảng này đo trên bài đã sửa, 12 seed thử nghiệm (6–17), trung bình / thấp nhất. GRU đã được chỉnh tham số, não ArachNet chưa chỉnh theo bài mới.
+
+| | Quay | Khoảng cách | Săn |
+| --- | --- | --- | --- |
+| ArachNet, nối kiểu nhện | 99,6 / 98,9% | 82,8 / 77,9% | **67,8 / 65,2%** |
+| ArachNet, nối ngẫu nhiên toàn não | 99,7 / 99,4% | **88,1 / 83,9%** | 65,5 / 60,5% |
+| GRU dạy bằng PPO | 97,3 / 93,0% | 85,2 / 78,8% | 64,2 / 59,0% |
+
+Ở bài săn, nối kiểu nhện hơn GRU 3,6 điểm (khoảng tin cậy 95%: 1,6 đến 5,6) và hơn nối ngẫu nhiên 2,3 điểm (0,5 đến 4,1). Ở bài khoảng cách, nối kiểu nhện kém nối ngẫu nhiên 5,3 điểm (2,8 đến 7,7), còn so với GRU thì chưa phân biệt được.
 
 ### Bài quay và bài gần/xa
 
