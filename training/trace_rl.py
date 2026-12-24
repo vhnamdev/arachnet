@@ -2,9 +2,10 @@
 
 These ingredients replace backpropagation through time:
 1. Trace. A connection is marked when its source was active, its target could still
-   respond, and the target pushed toward the command that was then chosen.
+   respond, and the target pushed toward the command that was then chosen. A silent neuron
+   still responds a little, less the deeper it is silenced, so it can learn to speak again.
 2. Message. After every command, a message runs back from the descending neurons through
-   the neurons that were active just then, and tells each one how much it argued for it.
+   the neurons that could respond just then, and tells each one how much it argued for it.
 3. Surprise. One broadcast number says whether things went better than expected.
 4. Blame on two levels. Every neuron belongs to one region. First the region is judged
    as a whole, then each of its neurons by the square of its own error, so the neurons
@@ -34,6 +35,9 @@ from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
 # A shift of this much reward per decision makes the brain fully alert.
 _FULL_SHIFT = 0.15
 _MIN_ALERTNESS = 0.05
+# How strongly a neuron just below its threshold still responds to the message. The real slope
+# there is 0, which would keep a silent neuron silent forever (as in e-prop).
+_SILENT_SLOPE = 0.3
 _BORED_CURIOSITY = 0.3
 # A region counts as entirely wrong once this share of its influence was wrong.
 _FULL_REGION_ERROR = 0.8
@@ -84,8 +88,8 @@ class TraceRL:
         """Tell each neuron how much it argued for the chosen command: (copies, 2, half).
 
         `chosen` is the command minus what the brain would have done on average. Each step
-        carries the message one connection further back. A silent neuron has no slope and
-        passes nothing on.
+        carries the message one connection further back. A neuron passes it on as far as
+        it can still respond.
         """
         half = self.brain.half_size
         start = torch.zeros_like(slope)
@@ -154,7 +158,7 @@ class TraceRL:
                 potential = neurons(potential, brain.synapses.current(matrix, rate) + external)
                 rate = neurons.rate(potential)
                 mean_rate += rate / BRAIN_STEPS
-                mean_slope += (1 - rate.square()) * (potential > 0) / BRAIN_STEPS
+                mean_slope += _slope(potential, rate) / BRAIN_STEPS
                 mean_smoothed += smoothed / BRAIN_STEPS
             run["features"].append(value_features(brain, mean_rate))
             if decision == decisions or decision - learned == learn_every:
@@ -255,3 +259,9 @@ class TraceRL:
         self.usual += _USUAL_RATE * torch.einsum(
             "tbk,tbf->kf", surprise, seen) / seen.square().sum()
         return self.blame(torch.stack(run["influence"]), credit)
+
+
+def _slope(potential: torch.Tensor, rate: torch.Tensor) -> torch.Tensor:
+    """Return how much each rate responds to its potential, with a small one below threshold."""
+    silent = _SILENT_SLOPE * potential.clamp(max=0).exp()
+    return torch.where(potential > 0, 1 - rate.square(), silent)

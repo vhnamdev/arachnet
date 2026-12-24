@@ -44,9 +44,14 @@ class PPOGRU(PPO):
     def _run(self, motion, detail):
         return self.policy(motion, detail)[:2]
 
-    def act(self, drive, state):
-        logits, _, state = self.policy(*(part[:, None] for part in drive), state)
+
+def gru_act(policy: GRUPolicy):
+    """Return a function from one drive and the network's state to logits and the next state."""
+    def act(drive, state):
+        logits, _, state = policy(*(part[:, None] for part in drive), state)
         return logits[:, 0], state
+
+    return act
 
 
 def _size(inputs: int, hidden: int) -> int:

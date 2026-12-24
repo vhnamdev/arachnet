@@ -1,7 +1,9 @@
-"""Compare ArachNet's learning rule with PPO on lessons that build up to hunting.
+"""Compare ArachNet's learning rule with baselines on lessons that build up to hunting.
 
-Both train the same brain in the same number of arena runs, with 8 strength changes per
-batch of runs. `training_runs` counts the lesson itself, without earlier lessons and reviews. Every brain is then scored on arena scenes that no training run has used.
+All methods train in the same number of arena runs, with 8 strength changes per batch of
+runs. `training_runs` counts the lesson itself, without earlier lessons and reviews. Every
+network is then scored on arena scenes that no training run has used, both as it is
+(`copy` = learning) and as a slow average of its last batches (`copy` = steady).
 """
 
 import argparse
@@ -14,10 +16,11 @@ import torch
 
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS
-from training.arena import HuntArena, NearFarArena, TurnArena
-from training.gru import PPOGRU
-from training.policy import evaluate, make_brain, make_encoder
+from training.arena import DistanceArena, HuntArena, HuntPracticeArena, TurnArena
+from training.gru import PPOGRU, gru_act
+from training.policy import brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
+from training.steady import SteadyCopy
 from training.trace_rl import TraceRL
 
 
@@ -63,7 +66,9 @@ class Untrained:
 
 
 # In teaching order. A later lesson starts from a brain trained on all earlier ones.
-LESSONS = {"turn": TurnArena, "near_far": NearFarArena, "hunt": HuntArena}
+LESSONS = {"turn": TurnArena, "distance": DistanceArena, "hunt": HuntArena}
+# Training scenes that differ from the ones used for scoring.
+PRACTICE = {"hunt": HuntPracticeArena}
 TEACHING = ("mixed", "one_by_one")
 # The controls keep the number, sign and starting strength of every input and only redraw where
 # it comes from: inside the same region, or anywhere in the brain.
@@ -109,19 +114,24 @@ def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
     encoder = make_encoder(brain)
     learner = METHODS[method](brain)
     names = list(LESSONS)[:list(LESSONS).index(lesson) + 1]
-    arenas = [LESSONS[name](COPIES, encoder, seed) for name in names]
+    arenas = [PRACTICE.get(name, LESSONS[name])(COPIES, encoder, seed) for name in names]
     # The same brain and learner go through all earlier lessons first.
     for count in range(1, len(names)):
         for _ in teach(learner, arenas[:count], earlier_batches, teaching):
             pass
+    # Every method also gets a slow average of what it learned, and both are scored.
+    network, acting = (learner.policy, gru_act) if method == "ppo_gru" else (brain, brain_act)
+    steady = SteadyCopy(network)
     rows = []
     for batch in teach(learner, arenas, batches, teaching):
+        steady.follow()
         if batch % (batches // CHECKPOINTS) == 0:
-            for name in names:
+            for (copy, scored), name in product(
+                    (("learning", network), ("steady", steady.network)), names):
                 scenes = LESSONS[name](SCENES, encoder, scene_seed)
-                score = evaluate(brain, scenes, scenes.decisions, getattr(learner, "act", None))
+                score = evaluate(brain, scenes, scenes.decisions, acting(scored))
                 rows.append({"wiring": wiring, "method": method, "teaching": teaching, "seed": seed,
-                             "training_runs": batch * COPIES, "scored_on": name,
+                             "training_runs": batch * COPIES, "copy": copy, "scored_on": name,
                              "success": round(score["success"], 4),
                              "reward": round(float(score["reward"]), 3)})
     return rows
@@ -151,7 +161,8 @@ def main() -> None:
         for result in pool.map(run, jobs):
             rows += result
             scores = "  ".join(
-                f"{r['training_runs']} {r['scored_on']}: {r['success']:.1%}" for r in result)
+                f"{r['training_runs']} {r['scored_on']}: {r['success']:.1%}"
+                for r in result if r["copy"] == "steady")
             first = result[0]
             print(f"{first['wiring']:<13} {first['method']:<21} {first['teaching']} "
                   f"seed {first['seed']}  {scores}", flush=True)
