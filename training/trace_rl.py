@@ -77,13 +77,30 @@ class TraceRL:
         self.settles, self.lessons = settles, {}
         self.target, self.source = brain.synapses.index
         # Sources are smoothed at the speed of their target, so keep one copy per speed.
-        self.speeds, self.speed_of = torch.unique(
-            brain.neurons.step_fraction, return_inverse=True)
+        self.learns_speed = brain.neurons.learns_speed
+        if self.learns_speed:
+            taus = torch.logspace(-2, 0.3, 9)
+            self.speeds = -torch.expm1(-brain.dt / taus).flip(0)
+            self._mix_speeds()
+        else:
+            self.speeds, self.speed_of = torch.unique(
+                brain.neurons.step_fraction, return_inverse=True)
         features = value_features(brain, brain.rest()).shape[-1]
         self.value = torch.zeros(features)
         self.usual = torch.zeros(len(REWARD_KINDS), features)
         self.optimizer = torch.optim.Adam(brain.parameters(), lr=lr)
         self.value_optimizer = torch.optim.Adam([self.value], lr=value_lr)
+
+    @torch.no_grad()
+    def _mix_speeds(self):
+        '''Express every neuron's speed as a mix of the two nearest speeds with a trace.'''
+        mine = self.brain.neurons.step_fraction.detach().clamp(self.speeds[0], self.speeds[-1])
+        high = torch.searchsorted(self.speeds, mine).clamp(1, len(self.speeds) - 1)
+        low = high - 1
+        part = (mine - self.speeds[low]) / (self.speeds[high] - self.speeds[low])
+        self.mix = torch.zeros(len(self.speeds), len(mine))
+        self.mix[low, torch.arange(len(mine))] = 1 - part
+        self.mix[high, torch.arange(len(mine))] += part
 
     def message(self, chosen: torch.Tensor, slope: torch.Tensor,
                 matrix: torch.Tensor) -> torch.Tensor:
@@ -137,11 +154,12 @@ class TraceRL:
         potential = brain.rest(arena.copies)
         smoothed = potential.new_zeros(len(self.speeds), arena.copies, 2, 2 * half)
         bias_smoothed = potential.new_zeros(len(self.speeds))
+        speed_trace = torch.zeros_like(potential)
         speeds = self.speeds[:, None, None, None]
         if self.settles:
             self.alertness, self.usual_reward = self.lessons.get(type(arena), (1.0, 0.0))
         run = {name: [] for name in (
-            "pushes", "influence", "sources", "constants", "features", "rewards", "kinds")}
+            "pushes", "influence", "sources", "constants", "speeds", "features", "rewards", "kinds")}
         learned, total, tape = 0, 0.0, []
         learn_every = max(1, decisions // self.changes_per_run)
         curiosity = self.curiosity + _BORED_CURIOSITY * self.boredom
@@ -153,11 +171,16 @@ class TraceRL:
             external[..., brain.regions["detail_input"]] = detail
             mean_rate, mean_slope = torch.zeros_like(potential), torch.zeros_like(potential)
             mean_smoothed = torch.zeros_like(smoothed)
+            mean_speed, fraction = torch.zeros_like(potential), neurons.step_fraction
             for _ in range(BRAIN_STEPS):
                 rate = neurons.rate(potential)
                 smoothed += speeds * (torch.cat((rate, rate.flip(1)), -1) - smoothed)
                 bias_smoothed += self.speeds * (1 - bias_smoothed)
-                potential = neurons(potential, brain.synapses.current(matrix, rate) + external)
+                drive = brain.synapses.current(matrix, rate) + external
+                if self.learns_speed:
+                    speed_trace = speed_trace + (drive + neurons.bias - potential) - fraction * speed_trace
+                    mean_speed += speed_trace / BRAIN_STEPS
+                potential = neurons(potential, drive)
                 rate = neurons.rate(potential)
                 mean_rate += rate / BRAIN_STEPS
                 mean_slope += _slope(potential, rate) / BRAIN_STEPS
@@ -178,7 +201,7 @@ class TraceRL:
             told = self.message(chosen, mean_slope, dense)
             run["pushes"].append(told * mean_slope)
             run["influence"].append(told * mean_rate)
-            run["sources"].append(mean_smoothed)
+            run["sources"].append(mean_smoothed); run["speeds"].append(mean_speed)
             run["constants"].append(bias_smoothed.clone())
             observation, reward = arena.step(command.numpy())
             reward = torch.as_tensor(reward, dtype=torch.float32)
@@ -202,7 +225,8 @@ class TraceRL:
             potential = brain.rest(len(part))
             smoothed = potential.new_zeros(len(self.speeds), len(part), 2, 2 * half)
             bias_smoothed = potential.new_zeros(len(self.speeds))
-            run = {name: [] for name in ("pushes", "influence", "sources", "constants", "features")}
+            speed_trace = torch.zeros_like(potential)
+            run = {name: [] for name in ("pushes", "influence", "sources", "constants", "speeds", "features")}
             ratios = []
             for motion, detail, command, before in tape:
                 external = torch.zeros_like(potential)
@@ -210,11 +234,16 @@ class TraceRL:
                 external[..., brain.regions["detail_input"]] = detail[part]
                 mean_rate, mean_slope = torch.zeros_like(potential), torch.zeros_like(potential)
                 mean_smoothed = torch.zeros_like(smoothed)
+                mean_speed, fraction = torch.zeros_like(potential), neurons.step_fraction
                 for _ in range(BRAIN_STEPS):
                     rate = neurons.rate(potential)
                     smoothed += speeds * (torch.cat((rate, rate.flip(1)), -1) - smoothed)
                     bias_smoothed += self.speeds * (1 - bias_smoothed)
-                    potential = neurons(potential, brain.synapses.current(matrix, rate) + external)
+                    drive = brain.synapses.current(matrix, rate) + external
+                    if self.learns_speed:
+                        speed_trace = speed_trace + (drive + neurons.bias - potential) - fraction * speed_trace
+                        mean_speed += speed_trace / BRAIN_STEPS
+                    potential = neurons(potential, drive)
                     rate = neurons.rate(potential)
                     mean_rate += rate / BRAIN_STEPS
                     mean_slope += _slope(potential, rate) / BRAIN_STEPS
@@ -226,7 +255,7 @@ class TraceRL:
                 chosen = torch.nn.functional.one_hot(command[part], len(COMMANDS)) - policy.probs
                 told = self.message(chosen, mean_slope, dense)
                 run["pushes"].append(told * mean_slope); run["influence"].append(told * mean_rate)
-                run["sources"].append(mean_smoothed); run["constants"].append(bias_smoothed.clone())
+                run["sources"].append(mean_smoothed); run["speeds"].append(mean_speed); run["constants"].append(bias_smoothed.clone())
                 ratios.append((policy.log_prob(command[part]) - before[part]).exp())
             run["rewards"] = [r[part] for r in rewards]; run["kinds"] = [k[part] for k in kinds]
             self._learn(run, 0, torch.stack(ratios))
@@ -273,11 +302,18 @@ class TraceRL:
             # What already moved far enough in the wanted direction is left alone.
             felt = credit * ~(((ratio > 1 + CLIP) & (credit > 0)) | ((ratio < 1 - CLIP) & (credit < 0)))
         weighted = torch.stack(run["pushes"]) * felt[..., None, None]
-        constant = torch.stack(run["constants"])[:, self.speed_of]
+        constants = torch.stack(run["constants"])
+        constant = constants @ self.mix if self.learns_speed else constants[:, self.speed_of]
         bias_change = torch.einsum("tbsn,tn->n", weighted, constant)
-        change = torch.empty_like(synapses.strength)
+        change = torch.zeros_like(synapses.strength)
         flat = weighted.reshape(-1, half).T
         for number, smooth in enumerate(torch.stack(run["sources"], 1)):
+            if self.learns_speed:
+                share = self.mix[number][self.target]
+                if share.any():
+                    total = flat @ smooth.reshape(-1, 2 * half)
+                    change += share * total[self.target, self.source]
+                continue
             chosen = self.speed_of[self.target] == number
             if chosen.any():
                 total = flat @ smooth.reshape(-1, 2 * half)
@@ -290,6 +326,11 @@ class TraceRL:
         facing = torch.where(synapses.sign == 0, 1.0, synapses.sign * synapses.strength.sign())
         synapses.strength.grad = -scale * change * facing
         neurons.bias.grad = -scale * bias_change
+        if self.learns_speed:
+            fraction = neurons.step_fraction
+            speed_change = (weighted * torch.stack(run["speeds"])).sum((0, 1, 2))
+            neurons.speed.grad = -scale * speed_change * fraction * (1 - fraction) * ~neurons._fixed
+            speed_before = neurons.speed.clone()
         self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
         before = synapses.strength.clone(), neurons.bias.clone()
         self.optimizer.step()
@@ -297,6 +338,10 @@ class TraceRL:
             # Adam evens out constant factors, so blame has to scale the finished step.
             synapses.strength.copy_(before[0] + size[self.target] * (synapses.strength - before[0]))
             neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
+            if self.learns_speed:
+                neurons.speed.copy_(speed_before + size * (neurons.speed - speed_before))
+        if self.learns_speed:
+            self._mix_speeds()
         self.value.grad = -scale * value_change
         self.value_optimizer.step()
 

@@ -3,8 +3,12 @@
 from collections.abc import Mapping
 import math
 
+import os
+
 import torch
 from torch import nn
+
+LEARN_SPEED = bool(int(os.environ.get('SPEED', 0)))
 
 
 # Time constants are hand-set hyperparameters, not measurements from spiders.
@@ -36,8 +40,21 @@ class LeakyRateNeurons(nn.Module):
             if not math.isfinite(tau) or tau <= 0:
                 raise ValueError("Time constants must be finite and positive")
             step[region] = -math.expm1(-dt / tau)
-        self.register_buffer("step_fraction", step)
+        self.learns_speed = LEARN_SPEED
+        if LEARN_SPEED:
+            fixed = torch.zeros(len(step), dtype=torch.bool)
+            for name in ("motion_input", "detail_input"):
+                fixed[regions[name]] = True
+            self.register_buffer("_fixed", fixed); self.register_buffer("_start", step)
+            self.speed = nn.Parameter(torch.logit(step.clamp(max=0.95)))
+        else:
+            self.register_buffer("step_fraction", step)
         self.bias = nn.Parameter(torch.zeros_like(step))
+
+    def __getattr__(self, name):
+        if name == "step_fraction" and self.__dict__.get("learns_speed"):
+            return torch.where(self._fixed, self._start, torch.sigmoid(self.speed))
+        return super().__getattr__(name)
 
     def forward(self, potential: torch.Tensor, current: torch.Tensor) -> torch.Tensor:
         return potential + self.step_fraction * (current + self.bias - potential)
