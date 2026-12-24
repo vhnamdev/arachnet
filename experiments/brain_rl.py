@@ -22,6 +22,7 @@ from training.policy import brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
 from training.steady import SteadyCopy
 from training.trace_rl import TraceRL
+from training.echo import EchoRL
 
 
 COPIES = 64
@@ -75,6 +76,7 @@ TEACHING = ("mixed", "one_by_one")
 WIRING = ("spider", "random_inside", "random")
 METHODS = {
     "arachnet": TraceRL,
+    "echo": EchoRL,
     "arachnet_never_settles": lambda brain: TraceRL(brain, settles=False),
     "arachnet_not_judged": lambda brain: TraceRL(brain, judge_neurons=False),
     "arachnet_never_bored": lambda brain: TraceRL(brain, can_be_bored=False),

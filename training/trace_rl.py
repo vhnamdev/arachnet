@@ -21,7 +21,9 @@ The form follows reward-based e-prop (Bellec et al. 2020), adapted to rate neuro
 brains are not known to send messages back along the same strengths; that is assumed.
 """
 
+import os
 import torch
+TEACH = bool(os.environ.get('TEACH'))
 from torch.distributions import Categorical
 
 from core.connectivity import INPUT_REGIONS
@@ -37,7 +39,7 @@ _FULL_SHIFT = 0.15
 _MIN_ALERTNESS = 0.05
 # How strongly a neuron just below its threshold still responds to the message. The real slope
 # there is 0, which would keep a silent neuron silent forever (as in e-prop).
-_SILENT_SLOPE = 0.3
+_SILENT_SLOPE = float(os.environ.get('SILENT', 0.3))
 import os
 REPLAY = int(os.environ.get('REPLAY', 0)); CLIP = float(os.environ.get('CLIP', 0.2)); PARTS = int(os.environ.get('PARTS', 1))
 _BORED_CURIOSITY = 0.3
@@ -174,7 +176,8 @@ class TraceRL:
             policy = Categorical(logits=self.readout.logits(mean_rate))
             command = policy.sample()
             tape.append((motion, detail, command, policy.log_prob(command)))
-            chosen = torch.nn.functional.one_hot(command, len(COMMANDS)) - policy.probs
+            told_right = torch.as_tensor(arena.rule()) if TEACH else command
+            chosen = torch.nn.functional.one_hot(told_right, len(COMMANDS)) - policy.probs
             told = self.message(chosen, mean_slope, dense)
             run["pushes"].append(told * mean_slope)
             run["influence"].append(told * mean_rate)
@@ -268,6 +271,8 @@ class TraceRL:
         features = torch.stack(run["features"])
         surprise, credit = self._credit(
             torch.stack(run["rewards"]), features @ self.value, start)
+        if TEACH:
+            credit = (torch.arange(len(credit)) >= start).float()[:, None].expand_as(credit)
         felt = credit
         if ratio is not None:
             # What already moved far enough in the wanted direction is left alone.
