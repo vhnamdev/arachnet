@@ -5,6 +5,7 @@ from torch.distributions import Categorical
 
 from core.network import BrainNetwork
 
+from .memory import Keeper
 from .policy import CommandReadout, as_drive, hold, value_features
 
 
@@ -36,6 +37,12 @@ class PPO:
 
     def update(self, arena, decisions: int) -> float:
         """Collect one run per arena copy, then improve the brain on it."""
+        if not hasattr(self, "keeper"):
+            strengths = [p for p in self.policy.parameters() if p.dim() > 1]
+            if self.policy is self.brain:
+                strengths = [self.brain.synapses.strength]
+            self.keeper = Keeper(self.optimizer.param_groups[0]["params"], strengths)
+        self.keeper.start(type(arena))
         drives, commands, rewards, state = [], [], [], None
         observation = arena.reset()
         with torch.no_grad():
@@ -73,5 +80,7 @@ class PPO:
                 self.optimizer.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 0.5)
+                self.keeper.before()
                 self.optimizer.step()
+                self.keeper.after()
         return reward.sum(1).mean().item()

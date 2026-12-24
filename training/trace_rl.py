@@ -29,6 +29,7 @@ from core.network import BrainNetwork
 from interfaces.motor import COMMANDS
 
 from .arena import REWARD_KINDS
+from .memory import Keeper
 from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
 
 
@@ -90,6 +91,7 @@ class TraceRL:
         self.usual = torch.zeros(len(REWARD_KINDS), features)
         self.optimizer = torch.optim.Adam(brain.parameters(), lr=lr)
         self.value_optimizer = torch.optim.Adam([self.value], lr=value_lr)
+        self.keeper = Keeper(brain.parameters(), [brain.synapses.strength])
 
     @torch.no_grad()
     def _mix_speeds(self):
@@ -150,6 +152,7 @@ class TraceRL:
         brain, neurons, half = self.brain, self.brain.neurons, self.brain.half_size
         matrix = brain.synapses.matrix()
         dense = matrix.to_dense() if matrix.is_sparse else matrix
+        self.keeper.start(type(arena))
         observation = arena.reset()
         potential = brain.rest(arena.copies)
         smoothed = potential.new_zeros(len(self.speeds), arena.copies, 2, 2 * half)
@@ -332,6 +335,7 @@ class TraceRL:
             neurons.speed.grad = -scale * speed_change * fraction * (1 - fraction) * ~neurons._fixed
             speed_before = neurons.speed.clone()
         self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
+        self.keeper.before()
         before = synapses.strength.clone(), neurons.bias.clone()
         self.optimizer.step()
         if size is not None:
@@ -340,6 +344,7 @@ class TraceRL:
             neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
             if self.learns_speed:
                 neurons.speed.copy_(speed_before + size * (neurons.speed - speed_before))
+        self.keeper.after()
         if self.learns_speed:
             self._mix_speeds()
         self.value.grad = -scale * value_change
