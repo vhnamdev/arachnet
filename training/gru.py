@@ -39,6 +39,7 @@ class PPOGRU(PPO):
         while _size(inputs, hidden + 1) <= budget:
             hidden += 1
         self.policy = GRUPolicy(inputs, hidden)
+        self.act = gru_act(self.policy)
         self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=self.optimizer.defaults["lr"])
 
     def _run(self, motion, detail):
