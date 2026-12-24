@@ -22,11 +22,12 @@ class PPO:
         torch.nn.init.zeros_(self.value.weight)
         self.optimizer = torch.optim.Adam([*brain.parameters(), *self.value.parameters()], lr=lr)
 
-    def _run(self, motion, detail):
+    def _run(self, motion, detail, legs):
         """Replay (copies, decisions, 2, neurons) and return logits and values."""
         steps = hold(motion[:, 0]).shape[1]
         rates, _ = self.brain(motion.repeat_interleave(steps, 1),
-                              detail.repeat_interleave(steps, 1))
+                              detail.repeat_interleave(steps, 1),
+                              legs.repeat_interleave(steps, 1))
         mean = rates.unflatten(1, (-1, steps)).mean(2)
         return self.readout.logits(mean), self.value(value_features(self.brain, mean))[..., 0]
 
@@ -42,9 +43,9 @@ class PPO:
                 observation, reward = arena.step(command.numpy())
                 commands.append(command)
                 rewards.append(torch.as_tensor(reward, dtype=torch.float32))
-            motion, detail = (torch.stack(parts, 1) for parts in zip(*drives))
+            motion, detail, legs = (torch.stack(parts, 1) for parts in zip(*drives))
             command, reward = torch.stack(commands, 1), torch.stack(rewards, 1)
-            logits, value = self._run(motion, detail)
+            logits, value = self._run(motion, detail, legs)
             before = Categorical(logits=logits).log_prob(command)
             # The run is cut off rather than finished, so its last value stands for the rest.
             following = torch.cat((value[:, 1:], value[:, -1:]), 1)
@@ -58,7 +59,7 @@ class PPO:
 
         for _ in range(self.epochs):
             for part in torch.randperm(len(command)).chunk(self.minibatches):
-                logits, value = self._run(motion[part], detail[part])
+                logits, value = self._run(motion[part], detail[part], legs[part])
                 policy = Categorical(logits=logits)
                 ratio = (policy.log_prob(command[part]) - before[part]).exp()
                 gain = torch.minimum(

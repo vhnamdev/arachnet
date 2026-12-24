@@ -12,6 +12,7 @@ from torch import nn
 TIME_CONSTANTS_S = {
     "motion_input": 0.02,
     "detail_input": 0.02,
+    "leg_input": 0.02,
     "mushroom_cells": 0.02,
     "mushroom_output": 0.04,
     "arcuate_body": 0.20,

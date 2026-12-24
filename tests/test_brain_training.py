@@ -304,7 +304,7 @@ def test_the_gru_itself_chooses_the_commands_it_learns_from(brain):
 
 def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
     learner = PPOGRU(brain)
-    drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in ("motion_input", "detail_input")]
+    drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in ("motion_input", "detail_input", "leg_input")]
     whole, _ = learner._run(*drives)
     act, state, steps = gru_act(learner.policy), None, []
     for step in range(5):

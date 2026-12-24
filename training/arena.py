@@ -5,11 +5,12 @@ as large as those measured by `experiments.brain_inputs`.
 """
 
 import math
+import os
 
 import numpy as np
 
 from interfaces.motor import COMMANDS
-from interfaces.sensory import SensoryEncoder
+from interfaces.sensory import SensoryEncoder, encode_legs
 
 
 DECISION_S = 0.2
@@ -25,6 +26,8 @@ _DISTANCE_ERROR_M = 0.04
 _SPEED_ERROR_M_S = 0.01
 _WIDTH_ERROR_M = 0.025
 _MIN_DISTANCE_M = 0.30
+# Assumed error of the motion felt through the legs. Not measured on a robot.
+_LEG_ERROR = 0.10
 _TOUCH_M = 0.32
 _TOUCH_COST = 0.5
 _SWITCH_COST = 0.05
@@ -54,6 +57,8 @@ class Arena:
         self.copies = copies
         self.encoder = encoder
         self._rng = np.random.default_rng(seed)
+        # Separate, so the scenes stay the same as without legs.
+        self._leg_rng = np.random.default_rng([seed, 1])
         self.reset()
 
     def reset(self) -> dict[str, np.ndarray]:
@@ -65,6 +70,7 @@ class Arena:
         self.velocity = rng.uniform(*self.speed_m_s, count)[:, None] * _unit(course)
         self.width = rng.uniform(0.08, 0.22, count)
         self._last = np.zeros(count, dtype=int)
+        self._walked = self._turned = np.zeros(count)
         return self.observe()
 
     @property
@@ -93,6 +99,7 @@ class Arena:
             vector[:] = np.stack((cos * x + sin * y, cos * y - sin * x), axis=1)
         distance = np.linalg.norm(self.position, axis=1, keepdims=True)
         self.position *= np.maximum(1.0, _MIN_DISTANCE_M / np.maximum(distance, 1e-6))
+        self._walked, self._turned = walk / DECISION_S, turn / DECISION_S
         self.kinds = self._judge(command, before, was_seen, was_left)
         self._last = command.copy()
         return self.observe(), self.kinds.sum(1)
@@ -129,7 +136,15 @@ class Arena:
             "position_confidence": np.ones(self.copies),
             "is_target": np.ones(self.copies, dtype=bool),
         }
-        return self.encoder.encode_arrays(**{k: v[:, None] for k, v in fields.items()})
+        eyes = self.encoder.encode_arrays(**{k: v[:, None] for k, v in fields.items()})
+        return {**eyes, "leg_input": self._feel_legs()}
+
+    def _feel_legs(self) -> np.ndarray:
+        """Return the drive from the legs, which misjudge every step a little."""
+        slip = 1 + _LEG_ERROR * self._leg_rng.standard_normal((2, self.copies))
+        if os.environ.get("LEGS") == "off":  # draft control: same size, silent legs
+            slip = 0 * slip
+        return encode_legs(self._walked * slip[0], self._turned * slip[1], self.encoder.leg_neurons)
 
 
 class TurnArena(Arena):
@@ -296,7 +311,8 @@ class LostPreyArena(Arena):
 
     def observe(self) -> dict[str, np.ndarray]:
         seen = self._age < self._SEEN_DECISIONS
-        return {name: drive * seen for name, drive in super().observe().items()}
+        return {name: drive if name == "leg_input" else drive * seen
+                for name, drive in super().observe().items()}
 
     def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
         return self.succeeding.astype(float)

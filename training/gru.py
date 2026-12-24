@@ -22,9 +22,9 @@ class GRUPolicy(torch.nn.Module):
         for zero in (self.command.bias, self.value.weight, self.value.bias):
             torch.nn.init.zeros_(zero)
 
-    def forward(self, motion, detail, state=None):
+    def forward(self, motion, detail, legs, state=None):
         """Read (copies, decisions, 2, neurons) and return logits, values and the state."""
-        seen, state = self.gru(torch.cat((motion, detail), -1).flatten(2), state)
+        seen, state = self.gru(torch.cat((motion, detail, legs), -1).flatten(2), state)
         return self.command(seen), self.value(seen)[..., 0], state
 
 
@@ -42,8 +42,8 @@ class PPOGRU(PPO):
         self.act = gru_act(self.policy)
         self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=self.optimizer.defaults["lr"])
 
-    def _run(self, motion, detail):
-        return self.policy(motion, detail)[:2]
+    def _run(self, motion, detail, legs):
+        return self.policy(motion, detail, legs)[:2]
 
 
 def gru_act(policy: GRUPolicy):

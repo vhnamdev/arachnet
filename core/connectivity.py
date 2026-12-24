@@ -7,6 +7,7 @@ same side as its target, and an index of `half_size` or more is on the opposite 
 
 from dataclasses import dataclass, replace
 import math
+import os
 from typing import Literal
 
 import numpy as np
@@ -24,14 +25,16 @@ Evidence = Literal["c_salei", "assumed"]
 _BASE_COUNTS = {
     "motion_input": 128,
     "detail_input": 64,
+    "leg_input": 16,
     # Many small cells converge on a few large output neurons. The 4:1 ratio is assumed.
-    "mushroom_cells": 128,
+    "mushroom_cells": 112,
     "mushroom_output": 32,
     "arcuate_body": 96,
     "action_selection": 48,
     "descending": 16,
 }
-INPUT_REGIONS = ("motion_input", "detail_input")
+INPUT_REGIONS = ("motion_input", "detail_input", "leg_input")
+EYE_REGIONS = INPUT_REGIONS[:2]
 
 # Bearings covered by one side of each sensory region. Motion covers half the circle and
 # detail covers half the view of the robot's camera.
@@ -42,9 +45,10 @@ INPUT_CHANNELS = 4
 # narrow excitatory hill on constant inhibition, as in models of the fly heading circuit.
 # No measurement of this kind was found for spiders. The hill is too weak to sustain itself:
 # it fades within a second after the input ends, so the brain can turn around quickly.
-_COLUMN_EXCITATION = 0.3125
+_HOLD = float(os.environ.get("HOLD", 1))  # draft switch: 4 is the old, lasting hill
+_COLUMN_EXCITATION = 0.3125 * _HOLD
 _COLUMN_WIDTH_RAD = math.radians(28)
-_COLUMN_INHIBITION = 0.105
+_COLUMN_INHIBITION = 0.105 * _HOLD
 # Drive into a column when all its inputs are fully active. Strong enough that a new
 # target can move the hill within about a second.
 _COLUMN_INPUT = 4.0
@@ -59,6 +63,10 @@ class Link:
 
 
 LINKS = (
+    # Sensory tracts from the legs end mostly in the mushroom bodies and partly in the
+    # central body (Babu and Barth 1984). Which cells they contact is assumed.
+    Link("leg_input", "mushroom_cells", "c_salei"),
+    Link("leg_input", "arcuate_body", "c_salei"),
     # Secondary-eye pathway and its large output neurons (Strausfeld and Barth 1993).
     Link("motion_input", "mushroom_cells", "c_salei"),
     Link("mushroom_output", "descending", "c_salei"),
@@ -165,7 +173,7 @@ def build_connectivity(
                 if link.crosses_midline:
                     pool = np.concatenate((pool, pool + half))
                 pool = pool[pool != target]
-                if name == "arcuate_body" and link.source in INPUT_REGIONS:
+                if name == "arcuate_body" and link.source in EYE_REGIONS:
                     pool = _inputs_to_column(regions, link.source, target)
                 if inputs_per_neuron is not None:
                     # Every allowed route gets an equal share, however small its source is.
@@ -228,7 +236,7 @@ def _wire_columns(regions, target, source, half, sign, initial) -> None:
     sign[inside] = np.where(apart < 1.5 * sector, 1, -1)
 
     # Each sensory region is averaged by itself, so silent detail cannot dilute motion.
-    for name in INPUT_REGIONS:
+    for name in EYE_REGIONS:
         inputs = regions[name]
         entering = onto & (source >= inputs.start) & (source < inputs.stop)
         matching = np.bincount(target[entering], minlength=half)

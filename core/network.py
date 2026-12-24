@@ -33,18 +33,18 @@ class BrainNetwork(nn.Module):
         return self.neurons.bias.new_zeros(batch, 2, self.half_size)
 
     def forward(
-        self, motion: torch.Tensor, detail: torch.Tensor, potential: torch.Tensor | None = None
+        self, motion: torch.Tensor, detail: torch.Tensor, legs: torch.Tensor, potential: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Run sensory drive shaped (batch, time, 2, neurons per side).
 
         Return rates (batch, time, 2, half size) and the final potential, which
         continues the run when passed back in.
         """
-        for name, drive in zip(INPUT_REGIONS, (motion, detail)):
+        for name, drive in zip(INPUT_REGIONS, (motion, detail, legs)):
             if drive.ndim != 4 or drive.shape[2:] != (2, self.input_size(name)):
                 raise ValueError(f"Expected {name} drive as (batch, time, 2, neurons per side)")
-        if motion.shape[:2] != detail.shape[:2] or motion.shape[1] == 0:
-            raise ValueError("Motion and detail need the same batch and a nonzero duration")
+        if not motion.shape[:2] == detail.shape[:2] == legs.shape[:2] or motion.shape[1] == 0:
+            raise ValueError("All senses need the same batch and a nonzero duration")
         potential = self.rest(len(motion)) if potential is None else potential
         if potential.shape != (len(motion), 2, self.half_size):
             raise ValueError("Potential does not match this batch and brain size")
@@ -55,6 +55,7 @@ class BrainNetwork(nn.Module):
             external = torch.zeros_like(potential)
             external[..., self.regions["motion_input"]] = motion[:, step]
             external[..., self.regions["detail_input"]] = detail[:, step]
+            external[..., self.regions["leg_input"]] = legs[:, step]
             current = self.synapses.current(matrix, self.neurons.rate(potential)) + external
             potential = self.neurons(potential, current)
             rates.append(self.neurons.rate(potential))

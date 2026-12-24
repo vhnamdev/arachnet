@@ -82,9 +82,9 @@ def test_shuffling_within_regions_keeps_the_map_but_not_the_columns():
 def test_mirrored_input_gives_mirrored_output(shuffle):
     wiring = build_connectivity()
     net = BrainNetwork(wiring.shuffled(1) if shuffle else wiring)
-    motion, detail = _drive(net)
-    rates, _ = net(motion, detail)
-    mirrored, _ = net(motion.flip(2), detail.flip(2))
+    motion, detail, legs = _drive(net)
+    rates, _ = net(motion, detail, legs)
+    mirrored, _ = net(motion.flip(2), detail.flip(2), legs.flip(2))
     assert not torch.allclose(rates[:, :, 0], rates[:, :, 1])
     torch.testing.assert_close(mirrored, rates.flip(2))
 
@@ -103,10 +103,10 @@ def test_dense_and_sparse_storage_agree():
 
 def test_run_can_continue_from_its_potential():
     net = BrainNetwork()
-    motion, detail = _drive(net, batch=2, steps=12)
-    whole, _ = net(motion, detail)
-    first, potential = net(motion[:, :5], detail[:, :5])
-    second, _ = net(motion[:, 5:], detail[:, 5:], potential)
+    motion, detail, legs = _drive(net, batch=2, steps=12)
+    whole, _ = net(motion, detail, legs)
+    first, potential = net(motion[:, :5], detail[:, :5], legs[:, :5])
+    second, _ = net(motion[:, 5:], detail[:, 5:], legs[:, 5:], potential)
     torch.testing.assert_close(torch.cat((first, second), dim=1), whole)
 
 
@@ -117,8 +117,8 @@ def test_fast_path_works_without_arcuate_body_or_action_choice():
     with torch.no_grad():
         for region in (choice, arcuate):
             net.synapses.strength[(index[0] >= region.start) & (index[0] < region.stop)] = 0
-    motion, detail = _drive(net, steps=5)
-    rates = net(motion, detail)[0][0]
+    motion, detail, legs = _drive(net, steps=5)
+    rates = net(motion, detail, legs)[0][0]
     assert torch.all(rates[..., choice] == 0) and torch.all(rates[..., arcuate] == 0)
     descending = rates[..., net.regions["descending"]].amax((1, 2))
     # Input, small cells, output neurons, descending: the fourth step.
@@ -142,7 +142,7 @@ def _column_drive(net, columns, *, steps, strength=1.0):
     for column, scale in columns.items():
         side, column = (0, column) if column >= 0 else (1, -1 - column)
         motion[0, :, side, places.long() == column] = strength * scale
-    return motion, torch.zeros(1, steps, 2, net.input_size("detail_input"))
+    return motion, *(torch.zeros(1, steps, 2, net.input_size(name)) for name in INPUT_REGIONS[1:])
 
 
 @pytest.mark.parametrize("size, inputs", [(512, None), (2048, 80)])
@@ -210,8 +210,8 @@ def test_training_moves_strengths_and_keeps_action_signs():
 
 def test_wrong_input_shape_is_rejected():
     net = BrainNetwork()
-    motion, detail = _drive(net)
+    motion, detail, legs = _drive(net)
     with pytest.raises(ValueError):
-        net(motion[..., :-1], detail)
+        net(motion[..., :-1], detail, legs)
     with pytest.raises(ValueError):
-        net(motion[:, :-1], detail)
+        net(motion[:, :-1], detail, legs)
