@@ -213,6 +213,105 @@ class DistanceArena(Arena):
         return np.where(make_room, COMMANDS.index("backward"), walk)
 
 
+class AvoidArena(Arena):
+    """Tell a threat from prey by its width: make room for the wide one, stalk the small one.
+
+    Both start at the same distances and come closer at the same speeds. The widths and the
+    distances are assumptions, because no measurements for C. salei were found.
+    """
+
+    decisions = 16
+    steady = 0.8
+    pays_while_touching = True
+    distance_m = (0.45, 0.95)
+    speed_m_s = (0.0, 0.08)
+
+    _PREY_WIDTH_M, _THREAT_WIDTH_M = (0.08, 0.22), (0.36, 0.60)
+    # Walking up is right above the first distance, standing still below the second.
+    _WAIT_M = (0.55, 0.65)
+    # Backing off is right below the second distance, standing still above the first.
+    _ROOM_M = (0.90, 1.00)
+    _BEARING_RAD = math.radians(20)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        super().reset()
+        rng, count = self._rng, self.copies
+        self.threat = rng.random(count) < 0.5
+        self.width = np.where(self.threat, rng.uniform(*self._THREAT_WIDTH_M, count),
+                              rng.uniform(*self._PREY_WIDTH_M, count))
+        bearing = rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, count)
+        self.position = rng.uniform(*self.distance_m, count)[:, None] * _unit(bearing)
+        toward = bearing + math.pi + rng.uniform(-0.4, 0.4, count)
+        self.velocity = np.linalg.norm(self.velocity, axis=1)[:, None] * _unit(toward)
+        return self.observe()
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        stop, forward, backward = (
+            command == COMMANDS.index(name) for name in ("stop", "forward", "backward"))
+        stalk = (forward & (before > self._WAIT_M[0])) | (stop & (before < self._WAIT_M[1]))
+        make_room = (backward & (before < self._ROOM_M[1])) | (stop & (before > self._ROOM_M[0]))
+        self._right = np.where(self.threat, make_room, stalk)
+        return self._right.astype(float)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return self._right
+
+    def rule(self) -> np.ndarray:
+        """Return the hand-written reference: back off from a threat, stalk prey."""
+        stop, forward, backward = (
+            COMMANDS.index(name) for name in ("stop", "forward", "backward"))
+        make_room = np.where(self.distance < np.mean(self._ROOM_M), backward, stop)
+        stalk = np.where(self.distance > np.mean(self._WAIT_M), forward, stop)
+        return np.where(self.threat, make_room, stalk)
+
+
+class LostPreyArena(Arena):
+    """Turn to where the prey was last seen, after it has vanished from every sense.
+
+    C. salei walks back to a lost fly from the memory of its own movements (Seyfarth et al.
+    1982, doi 10.1007/BF00300103). Here only the turn is asked for.
+    """
+
+    decisions = 45
+    steady = 1.0
+    distance_m = (0.8, 1.4)
+    speed_m_s = (0.0, 0.0)
+
+    _SEEN_DECISIONS = 5
+    _BEARING_RAD = (math.radians(45), math.radians(150))
+    _FACING_RAD = math.radians(15)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        self._age = 0
+        super().reset()
+        rng, count = self._rng, self.copies
+        bearing = rng.uniform(*self._BEARING_RAD, count) * rng.choice([-1, 1], count)
+        self.position = self.distance[:, None] * _unit(bearing)
+        return self.observe()
+
+    def step(self, command: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        self._age += 1
+        return super().step(command)
+
+    def observe(self) -> dict[str, np.ndarray]:
+        seen = self._age < self._SEEN_DECISIONS
+        return {name: drive * seen for name, drive in super().observe().items()}
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        return self.succeeding.astype(float)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return np.abs(self.bearing) <= self._FACING_RAD
+
+    def rule(self) -> np.ndarray:
+        """Return the hand-written reference: keep turning until the prey is straight ahead."""
+        side = np.where(
+            self.bearing > 0, COMMANDS.index("turn_left"), COMMANDS.index("turn_right"))
+        return np.where(np.abs(self.bearing) < math.radians(5), COMMANDS.index("stop"), side)
+
+
 class HuntArena(Arena):
     """Lesson 2: walk up to a small moving object, then stand still within reach of it.
 

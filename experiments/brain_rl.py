@@ -16,7 +16,8 @@ import torch
 
 from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS
-from training.arena import DistanceArena, HuntArena, HuntPracticeArena, TurnArena
+from training.arena import (
+    AvoidArena, DistanceArena, HuntArena, HuntPracticeArena, LostPreyArena, TurnArena)
 from training.gru import PPOGRU, gru_act
 from training.policy import brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
@@ -66,7 +67,8 @@ class Untrained:
 
 
 # In teaching order. A later lesson starts from a brain trained on all earlier ones.
-LESSONS = {"turn": TurnArena, "distance": DistanceArena, "hunt": HuntArena}
+LESSONS = {"turn": TurnArena, "distance": DistanceArena, "avoid": AvoidArena,
+           "lost_prey": LostPreyArena, "hunt": HuntArena}
 # Training scenes that differ from the ones used for scoring.
 PRACTICE = {"hunt": HuntPracticeArena}
 TEACHING = ("mixed", "one_by_one")
