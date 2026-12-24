@@ -14,9 +14,6 @@ from .arena import DECISION_S
 BRAIN_STEPS = 5
 # A lower value explores less. Scores are differences between rates of 0 to 1.
 TEMPERATURE = 0.10
-# These regions feed the estimate of future reward. It is a linear readout, as in the
-# simplest models of reward prediction.
-VALUE_REGIONS = ("mushroom_output", "arcuate_body", "action_selection")
 
 
 def make_brain(wiring, seed: int) -> BrainNetwork:
@@ -53,10 +50,14 @@ class CommandReadout:
 
 
 def value_features(brain: BrainNetwork, mean_rates: torch.Tensor) -> torch.Tensor:
-    """Sum the two sides, since a mirrored scene is worth the same, and add a constant."""
+    """Return what the estimate of future reward reads: every neuron and a constant.
+
+    The two sides are summed, since a mirrored scene is worth the same. The estimate is a
+    linear readout, as in the simplest models of reward prediction, and only training uses it.
+    Reading the whole brain is an engineering choice, not a finding about spiders.
+    """
     both = mean_rates.sum(-2)
-    parts = [both[..., brain.regions[name]] for name in VALUE_REGIONS]
-    return torch.cat((*parts, torch.ones_like(both[..., :1])), dim=-1)
+    return torch.cat((both, torch.ones_like(both[..., :1])), dim=-1)
 
 
 def brain_act(brain: BrainNetwork):

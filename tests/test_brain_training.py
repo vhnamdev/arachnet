@@ -10,7 +10,9 @@ from training.arena import (
     DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, DistanceArena, HuntArena,
     HuntPracticeArena, TurnArena,
 )
-from training.policy import TEMPERATURE, CommandReadout, make_brain, make_encoder, measure
+from training.policy import (
+    TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
+)
 from training.gru import PPOGRU, gru_act
 from training.ppo import PPO
 from training.steady import SteadyCopy
@@ -122,6 +124,16 @@ def test_learning_keeps_signs_and_changes_strengths(brain, method):
     assert not torch.equal(before, brain.synapses.strength)
     signed = brain.synapses.sign != 0
     assert (brain.synapses.weight * brain.synapses.sign)[signed].min() >= 0
+
+
+def test_the_expected_reward_reads_every_neuron_and_ignores_the_side(brain):
+    rates = torch.rand(3, 2, brain.half_size)
+    features = value_features(brain, rates)
+    assert torch.equal(features, value_features(brain, rates.flip(1)))
+    for neuron in range(brain.half_size):
+        louder = rates.clone()
+        louder[:, 0, neuron] += 1
+        assert not torch.equal(features, value_features(brain, louder))
 
 
 def test_reward_reaches_the_mushroom_body(brain):
