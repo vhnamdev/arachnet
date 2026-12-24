@@ -169,7 +169,7 @@ class DistanceArena(Arena):
     speed_m_s = (0.0, 0.02)
 
     _TOO_CLOSE_START_M, _NEAR_START_M = (0.31, 0.36), (0.44, 0.54)
-    _APPROACH_M_S = (0.04, 0.08)
+    _APPROACH_M_S = (0.0, 0.08)
     # Below the first distance only backing off is right, above the second only standing still.
     _MAKE_ROOM_M = (0.35, 0.40)
     _BEARING_RAD = math.radians(20)
@@ -184,9 +184,9 @@ class DistanceArena(Arena):
             rng.uniform(*self._TOO_CLOSE_START_M, count),
             rng.uniform(*self._NEAR_START_M, count), self.distance])
         self.position = distance[:, None] * _unit(bearing)
-        # An object that starts too close keeps coming, so backing off stays the right answer.
+        # Too close and near share one range of speeds, so only distance tells them apart.
         toward = bearing + math.pi + rng.uniform(-0.4, 0.4, count)
-        speed = np.where(kind == 0, rng.uniform(*self._APPROACH_M_S, count),
+        speed = np.where(kind < 2, rng.uniform(*self._APPROACH_M_S, count),
                          np.linalg.norm(self.velocity, axis=1))
         self.velocity = speed[:, None] * _unit(toward)
         return self.observe()
