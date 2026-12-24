@@ -234,6 +234,21 @@ def test_the_distance_lesson_has_three_right_answers(brain):
     assert arena.kinds[:, REWARD_KINDS.index("lesson")].tolist() == [0.0, 1.0, 1.0, 1.0]
 
 
+def test_backing_off_stays_right_until_the_safe_distance_only_after_being_too_close(brain):
+    arena = DistanceArena(3, make_encoder(brain), 0)
+    arena.starts_far = np.zeros(3, dtype=bool)
+    backward = np.full(3, COMMANDS.index("backward"))
+    lesson = REWARD_KINDS.index("lesson")
+    # Was too close, never too close, reached the safe distance.
+    for distances, paid in (([0.38, 0.45, 0.38], [1.0, 0.0, 1.0]),
+                            ([0.45, 0.45, 0.52], [1.0, 0.0, 0.0]),
+                            ([0.45, 0.45, 0.45], [1.0, 0.0, 0.0])):
+        arena.position = np.array([[distance, 0.0] for distance in distances])
+        arena.velocity = np.zeros((3, 2))
+        arena.step(backward)
+        assert arena.kinds[:, lesson].tolist() == paid
+
+
 def test_the_hand_written_rule_solves_the_distance_lesson(brain):
     arena = DistanceArena(300, make_encoder(brain), 0)
     assert arena.in_view.all() and 0.5 < (arena.distance < NEAR_M).mean() < 0.8

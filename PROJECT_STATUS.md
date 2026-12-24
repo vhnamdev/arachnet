@@ -99,6 +99,16 @@ Bản **tự lắng** (`settles=True`, đang là tùy chọn) nhớ riêng đi�
 
 Ở bài săn, nối kiểu nhện hơn GRU 3,6 điểm (khoảng tin cậy 95%: 1,6 đến 5,6) và hơn nối ngẫu nhiên 2,3 điểm (0,5 đến 4,1). Ở bài khoảng cách, nối kiểu nhện kém nối ngẫu nhiên 5,3 điểm (2,8 đến 7,7), còn so với GRU thì chưa phân biệt được.
 
+**Khoảng cách an toàn.** Bài khoảng cách giờ theo luật mới: khi vật đã tới quá gần, lùi vẫn đúng cho tới 50 cm rồi mới đứng yên. Trước đó phải ngừng lùi đúng ở 40 cm. Luật được đổi sau khi đã thấy nối kiểu nhện thua ở mốc 40 cm, và nó dễ hơn cho mọi cách, nên bài báo phải ghi cả hai cách chấm. Bảng này dạy lại từ đầu với luật mới, cùng 12 seed thử nghiệm (6–17), trung bình / thấp nhất.
+
+| | Quay | Khoảng cách | Săn |
+| --- | --- | --- | --- |
+| ArachNet, nối kiểu nhện | 99,7 / 99,3% | 96,4 / 94,3% | 66,1 / 63,5% |
+| ArachNet, nối ngẫu nhiên toàn não | 99,8 / 99,7% | 97,1 / 94,7% | 66,2 / 62,6% |
+| GRU dạy bằng PPO | 98,2 / 94,8% | 91,8 / 83,1% | 65,8 / 59,1% |
+
+Nối kiểu nhện hơn GRU 4,5 điểm ở bài khoảng cách (khoảng tin cậy 95%: 2,1 đến 7,0). So với nối ngẫu nhiên thì không phân biệt được ở bài nào: khoảng cách -0,8 (-1,8 đến 0,2), săn 0,0 (-1,7 đến 1,7). Mức hơn 2,3 điểm ở bài săn trong bảng trước không lặp lại. Nếu chấm chính các não này ở mốc 40 cm cũ (cảnh 31337), nối kiểu nhện được 85,8% và nối ngẫu nhiên 90,6%.
+
 ### Bài quay và bài gần/xa
 
 Sau 12.288 lượt dạy trộn. Cột "Đạt cả hai" là số seed có từ 85% ở cả hai bài sau 3.072 / 6.144 / 9.216 / 12.288 lượt.

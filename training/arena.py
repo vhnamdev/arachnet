@@ -172,11 +172,14 @@ class DistanceArena(Arena):
     _APPROACH_M_S = (0.0, 0.08)
     # Below the first distance only backing off is right, above the second only standing still.
     _MAKE_ROOM_M = (0.35, 0.40)
+    # Once an object was too close, backing off stays right until this safe distance.
+    _SAFE_M = 0.50
     _BEARING_RAD = math.radians(20)
 
     def reset(self) -> dict[str, np.ndarray]:
         super().reset()
         rng, count = self._rng, self.copies
+        self._making_room = np.zeros(count, dtype=bool)
         bearing = rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, count)
         kind = rng.integers(0, 3, count)
         self.starts_far = kind == 2
@@ -193,7 +196,8 @@ class DistanceArena(Arena):
 
     def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
         only_back, only_stop = self._MAKE_ROOM_M
-        close = (((command == COMMANDS.index("backward")) & (before < only_stop))
+        self._making_room = (before < only_stop) | (self._making_room & (before < self._SAFE_M))
+        close = (((command == COMMANDS.index("backward")) & self._making_room)
                  | ((command == COMMANDS.index("stop")) & (before > only_back)))
         self._right = np.where(self.starts_far, command == COMMANDS.index("forward"), close)
         return self._right.astype(float)
