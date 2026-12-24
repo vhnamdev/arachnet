@@ -11,7 +11,7 @@ from training.arena import (
     HuntPracticeArena, TurnArena,
 )
 from training.policy import (
-    TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
+    BRAIN_STEPS, TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
 )
 from training.gru import PPOGRU, gru_act
 from training.ppo import PPO
@@ -67,26 +67,36 @@ def test_training_scores_match_the_motor_decoder(brain):
     assert math.isfinite(TEMPERATURE)
 
 
-def test_the_message_is_the_real_effect_of_active_neurons_on_the_command(brain):
-    """Compare with the exact gradient of a brain that settles for as many steps."""
+def test_the_message_is_the_exact_gradient_through_time_when_silence_is_deaf(brain, monkeypatch):
+    """Compare with backpropagation through the last two decisions."""
+    monkeypatch.setattr("training.trace_rl._SILENT_SLOPE", 0.0)
     learner, half = TraceRL(brain), brain.half_size
     generator = torch.Generator().manual_seed(0)
-    slope = torch.rand(3, 2, half, generator=generator).round()
+    potential = torch.randn(3, 2, half, generator=generator)
+    external = 0.5 * torch.randn(3, 2, half, generator=generator)
     chosen = torch.randn(3, len(COMMANDS), generator=generator)
-    matrix = brain.synapses.matrix().detach()
-    push = torch.zeros(3, 2, half, requires_grad=True)
-    potential = push
+    matrix = brain.synapses.matrix().detach().to_dense().requires_grad_()
+    rates, slopes = [brain.neurons.rate(potential)], []
     for _ in range(learner.message_steps):
-        potential = push + brain.synapses.current(matrix, slope * potential)
-    rates = (slope * potential)[..., brain.regions["descending"]]
-    drives = torch.einsum("csn,bsn->bc", learner.readout.weights, rates)
+        both = torch.cat((rates[-1], rates[-1].flip(1)), -1)
+        potential = brain.neurons(potential, both @ matrix.T + external)
+        rates.append(brain.neurons.rate(potential))
+        slopes.append(_slope(potential, rates[-1]).detach())
+    mean_rate = torch.stack(rates[-BRAIN_STEPS:]).mean(0)
+    drives = learner.readout.logits(mean_rate) * TEMPERATURE
     (drives * chosen).sum().backward()
-    dense = matrix.to_dense() if matrix.is_sparse else matrix
-    message = learner.message(chosen, slope, dense)
-    # The message is about the neuron's rate, and its slope links potential to rate.
-    assert torch.allclose(message * slope, push.grad, rtol=1e-3, atol=1e-5)
-    mirrored = learner.message(chosen[:, [0, 1, 2, 4, 3]], slope.flip(1), dense)
-    assert torch.allclose(mirrored, message.flip(1), rtol=1e-3, atol=1e-5)
+
+    rates = [rate.detach() for rate in rates]
+    dense = matrix.detach()
+    pushes, sources, influence = learner.message(chosen, slopes, rates, dense)
+    change = pushes.reshape(-1, half).T @ sources.reshape(-1, 2 * half)
+    assert change.abs().max() > 0
+    assert torch.allclose(change, matrix.grad, rtol=1e-3, atol=1e-6)
+    assert torch.allclose(pushes.sum((0, 1, 2)), brain.neurons.bias.grad, rtol=1e-3, atol=1e-6)
+    mirrored = learner.message(
+        chosen[:, [0, 1, 2, 4, 3]], [slope.flip(1) for slope in slopes],
+        [rate.flip(1) for rate in rates], dense)
+    assert torch.allclose(mirrored[2], influence.flip(1), rtol=1e-3, atol=1e-6)
 
 
 def test_blame_judges_the_region_first_and_then_squares_each_neuron(brain):
