@@ -42,3 +42,28 @@ def test_brains_do_not_touch_each_other():
     before = many.strength.clone()
     ManyTraceRL(many).update([1], [HuntPracticeArena(8, LateEncoder(encoder), 1)])
     assert torch.equal(before[0], many.strength[0]) and not torch.equal(before[1], many.strength[1])
+
+
+def test_several_brains_learn_exactly_like_single_ones(monkeypatch):
+    copies, calls = 16, [0]
+
+    def draw(chances, *_, **__):  # the same luck for every brain
+        luck = torch.rand(copies, generator=torch.Generator().manual_seed(calls[0]))
+        calls[0] += 1
+        luck = luck.repeat(len(chances) // copies)[:, None]
+        return (chances.cumsum(-1) < luck).sum(-1, keepdim=True).clamp(max=chances.shape[-1] - 1)
+
+    monkeypatch.setattr(torch, "multinomial", draw)
+    seeds, base = (1, 2, 3), build_connectivity(512)
+    single = [make_brain(base, s) for s in seeds]
+    encoder = make_encoder(single[0])
+    many = ManyBrains([make_brain(base, s) for s in seeds], encoder)
+    together, alone = ManyTraceRL(many, lr=1.5e-3), [TraceRL(b, lr=1.5e-3) for b in single]
+    for number, lesson in enumerate((TurnArena, TurnArena, LostPreyPracticeArena)):
+        for seed, learner in zip(seeds, alone):
+            calls[0] = 100 * number
+            learner.update(lesson(copies, encoder, seed), lesson.decisions)
+        calls[0] = 100 * number
+        together.update(range(3), [lesson(copies, LateEncoder(encoder), s) for s in seeds])
+    strength = torch.stack([b.synapses.strength.detach() for b in single])
+    torch.testing.assert_close(many.strength, strength, atol=1e-5, rtol=0)
