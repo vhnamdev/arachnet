@@ -21,8 +21,10 @@ from training.policy import make_brain, make_encoder
 def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches=192,
           checkpoints=6, scenes=500, scene_seed=999_001, weak=True, device="cpu", report=print):
     base = build_connectivity(512)
-    drawn = [base if wiring == "spider" else
-             base.shuffled(s, within_regions=wiring == "random_inside") for s in seeds]
+    # "motion_input>arcuate_body" redraws that one route and keeps the rest of the spider.
+    route = tuple(wiring.split(">")) if ">" in wiring else None
+    drawn = [base if wiring == "spider" else base.shuffled(
+        s, within_regions=route is not None or wiring == "random_inside", only=route) for s in seeds]
     nets = [make_brain(c, s) for c, s in zip(drawn, seeds)]
     encoder = make_encoder(nets[0])
     brains, late = ManyBrains(nets, encoder, device), LateEncoder(encoder)
