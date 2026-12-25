@@ -14,7 +14,7 @@ import torch
 
 from core.connectivity import build_connectivity
 from experiments.brain_rl import COPIES, LESSONS, PRACTICE, KeptCopy, step_share
-from training.many import LateEncoder, ManyBrains, ManyTraceRL
+from training.many import LateEncoder, ManyBrains, ManyEProp, ManyTraceRL
 from training.policy import make_brain, make_encoder
 
 
@@ -28,7 +28,9 @@ def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches
     nets = [make_brain(c, s) for c, s in zip(drawn, seeds)]
     encoder = make_encoder(nets[0])
     brains, late = ManyBrains(nets, encoder, device), LateEncoder(encoder)
-    learner, everyone = ManyTraceRL(
+    # Draft switch: which learning rule, "arachnet" or "eprop".
+    method = os.environ.get("METHOD", "arachnet")
+    learner, everyone = {"arachnet": ManyTraceRL, "eprop": ManyEProp}[method](
         brains, lr=lr, curiosity=float(os.environ.get("CUR", 0.03))), range(len(seeds))
     arenas = [[PRACTICE.get(n, LESSONS[n])(COPIES, late, s) for n in names] for s in seeds]
     marks = [{} for _ in seeds]
@@ -85,7 +87,7 @@ def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches
                     copies["kept"] = kept
                 for copy, parts in copies.items():
                     for name, values in score(parts, scenes, scene_seed).items():
-                        rows += [{"wiring": wiring, "method": "arachnet", "seed": s,
+                        rows += [{"wiring": wiring, "method": method, "seed": s,
                                   "training_runs": done * COPIES, "copy": copy, "scored_on": name,
                                   "success": round(v, 4)} for s, v in zip(seeds, values)]
                 report(f"{done * COPIES} runs")

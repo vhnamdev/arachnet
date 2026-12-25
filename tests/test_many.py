@@ -3,7 +3,7 @@ import torch
 
 from core.connectivity import build_connectivity
 from training.arena import HuntPracticeArena, LostPreyPracticeArena, TurnArena
-from training.many import LateEncoder, ManyBrains, ManyTraceRL
+from training.many import LateEncoder, ManyBrains, ManyEProp, ManyTraceRL
 from training.policy import evaluate, make_brain, make_encoder
 from training.trace_rl import TraceRL
 
@@ -66,4 +66,37 @@ def test_several_brains_learn_exactly_like_single_ones(monkeypatch):
         calls[0] = 100 * number
         together.update(range(3), [lesson(copies, LateEncoder(encoder), s) for s in seeds])
     strength = torch.stack([b.synapses.strength.detach() for b in single])
+    torch.testing.assert_close(many.strength, strength, atol=1e-5, rtol=0)
+
+
+def test_eprop_brains_learn_exactly_like_single_ones(monkeypatch):
+    from experiments.brain_rl import EProp
+
+    copies, calls = 16, [0]
+
+    def draw(chances, *_, **__):  # the same luck for every brain
+        luck = torch.rand(copies, generator=torch.Generator().manual_seed(calls[0]))
+        calls[0] += 1
+        luck = luck.repeat(len(chances) // copies)[:, None]
+        return (chances.cumsum(-1) < luck).sum(-1, keepdim=True).clamp(max=chances.shape[-1] - 1)
+
+    monkeypatch.setattr(torch, "multinomial", draw)
+    seeds, base = (1, 2, 3), build_connectivity(512)
+    single = [make_brain(base, s) for s in seeds]
+    encoder = make_encoder(single[0])
+    many = ManyBrains([make_brain(base, s) for s in seeds], encoder)
+    # With some feedback draws, rounding tips a neuron over its threshold in one version only;
+    # in double precision both versions agree for those draws too.
+    torch.manual_seed(1)
+    alone, together = [EProp(b) for b in single], ManyEProp(many)
+    together.feedback = torch.stack([one.feedback for one in alone])
+    before = many.strength.clone()
+    for number, lesson in enumerate((TurnArena, TurnArena, LostPreyPracticeArena)):
+        for seed, learner in zip(seeds, alone):
+            calls[0] = 100 * number
+            learner.update(lesson(copies, encoder, seed), lesson.decisions)
+        calls[0] = 100 * number
+        together.update(range(3), [lesson(copies, LateEncoder(encoder), s) for s in seeds])
+    strength = torch.stack([b.synapses.strength.detach() for b in single])
+    assert (many.strength - before).abs().max() > 0.01
     torch.testing.assert_close(many.strength, strength, atol=1e-5, rtol=0)

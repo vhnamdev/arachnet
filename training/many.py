@@ -292,3 +292,38 @@ class ManyTraceRL:
             neuron = wrong[:, mine] / wrong[:, mine].amax(1, keepdim=True).clamp(min=1e-12)
             out[:, mine] = region * neuron.square()
         return self.right_share + (1 - self.right_share) * out
+
+
+class ManyEProp(ManyTraceRL):
+    """The e-prop control of `experiments.brain_rl.EProp`, for all brains in `ManyBrains`."""
+
+    def __init__(self, brains: ManyBrains, **settings):
+        super().__init__(brains, **settings)
+        commands = brains.readout.shape[0]
+        self.feedback = torch.randn(
+            brains.count, commands, 2, brains.half, device=brains.device) / commands ** 0.5
+
+    def update(self, nets: list[int], arenas: list) -> None:
+        self.playing = list(nets)
+        super().update(nets, arenas)
+
+    def _message(self, chosen, slopes, rates, matrix):
+        heard = torch.einsum("gbc,gcsn->gbsn", chosen, self.feedback[self.playing]) / BRAIN_STEPS
+        carried, influence = torch.zeros_like(heard), torch.zeros_like(heard)
+        pushes, sources = [], []
+        steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
+        for back, (slope, before, after) in enumerate(reversed(steps)):
+            if back < BRAIN_STEPS:
+                carried = carried + heard * slope
+                influence = influence + heard * after
+            push = self.brains.leak * carried
+            carried = carried - push
+            pushes.append(push)
+            sources.append(before)
+        return torch.stack(pushes, 1), torch.stack(sources, 1), influence
+
+    def _judge_results(self, *_) -> None:
+        """No boredom and no change of alertness."""
+
+    def _blame(self, run, features, start, nets):
+        return torch.ones(len(nets), self.brains.half, device=self.brains.device)
