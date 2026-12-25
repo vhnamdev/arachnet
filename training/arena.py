@@ -355,9 +355,28 @@ class LostPreyPracticeArena(LostPreyArena):
 
     def reset(self) -> dict[str, np.ndarray]:
         super().reset()
+        if os.environ.get("ANGLES"):
+            self._change_angles(os.environ["ANGLES"])
         later = self._rng.integers(self._SEEN_DECISIONS, self.decisions, self.copies)
         self._seen_for = np.where(self._rng.random(self.copies) < 0.5, later, self._SEEN_DECISIONS)
         return self.observe()
+
+    def _change_angles(self, kind: str) -> None:
+        """Draft: practice angles at which one fixed turn for every prey pays less.
+
+        "behind": as when scored, but the largest angles come up most often.
+        "wide": evenly from 20 to 170 degrees, so a fixed turn is also too long for some prey.
+        """
+        share = self._rng.random(self.copies)
+        low, high = self._BEARING_RAD
+        if kind == "behind":
+            share = np.sqrt(share)
+        elif kind == "wide":
+            low, high = math.radians(20), math.radians(170)
+        else:
+            raise ValueError(f"unknown ANGLES: {kind}")
+        bearing = np.sign(self.bearing) * (low + (high - low) * share)
+        self.position = self.distance[:, None] * _unit(bearing)
 
 
 class HuntArena(Arena):
