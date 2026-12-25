@@ -106,12 +106,15 @@ class Connectivity:
     def size(self) -> int:
         return 2 * self.half_size
 
-    def shuffled(self, seed: int, *, within_regions: bool = False) -> "Connectivity":
+    def shuffled(
+        self, seed: int, *, within_regions: bool = False, only: tuple[str, str] | None = None
+    ) -> "Connectivity":
         """Draw new sources at random, keeping everything else about each input.
 
         Sources come from the whole brain, or with `within_regions` from the region and
         sides that fed the neuron before. The second keeps the map of regions but loses
-        the wiring inside them, such as the arcuate columns.
+        the wiring inside them, such as the arcuate columns. With `only`, a pair of source and
+        target region, that one route is redrawn and every other connection stays.
         """
         rng, half = np.random.default_rng(seed), self.half_size
         source = np.empty_like(self.source)
@@ -129,6 +132,16 @@ class Connectivity:
             else:
                 choices = rng.choice(self.size - 1, stop - start, replace=False)
                 source[start:stop] = choices + (choices >= target)
+        if only is not None:
+            if not within_regions:
+                raise ValueError("One route can only be redrawn within its regions")
+            sender, receiver = (self.regions[name] for name in only)
+            local = self.source % half
+            route = (local >= sender.start) & (local < sender.stop)
+            route &= (self.target >= receiver.start) & (self.target < receiver.stop)
+            if not route.any():
+                raise ValueError(f"No such route: {only}")
+            source = np.where(route, source, self.source)
         return replace(self, source=source)
 
 

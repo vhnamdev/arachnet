@@ -335,3 +335,47 @@ def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
         logits, state = act([drive[:, step] for drive in drives], state)
         steps.append(logits)
     torch.testing.assert_close(torch.stack(steps, 1), whole)
+
+
+def test_eprop_is_our_message_without_any_link_between_neurons():
+    from experiments.brain_rl import EProp
+
+    brain = make_brain(build_connectivity(512), 1)
+    ours, control = TraceRL(brain), EProp(brain)
+    control.feedback = torch.zeros_like(control.feedback)
+    control.feedback[..., ours.readout.region] = ours.readout.weights
+    steps = ours.message_steps + 1
+    slopes = [torch.rand(3, 2, brain.half_size) for _ in range(steps)]
+    rates = [torch.rand(3, 2, brain.half_size) for _ in range(steps + 1)]
+    chosen, silent = torch.randn(3, 5), torch.zeros(brain.half_size, 2 * brain.half_size)
+    for mine, other in zip(ours.message(chosen, slopes, rates, silent),
+                           control.message(chosen, slopes, rates, silent)):
+        torch.testing.assert_close(mine, other)
+
+
+def test_turning_back_and_forth_beside_the_lost_prey_pays_nothing(brain):
+    arena = LostPreyArena(1, make_encoder(brain), 0)
+    place(arena, np.zeros(1) + 1.0)
+    paid = sum(arena.step(np.array([COMMANDS.index(name)]))[1] and arena.kinds[0, 0]
+               for name in ("turn_left", "turn_right") * 4)
+    assert abs(paid) < 1e-6
+
+
+def test_prey_that_is_too_close_asks_for_room_in_the_avoid_lesson_too(brain):
+    arena = AvoidArena(1, make_encoder(brain), 0)
+    arena.threat = np.array([False])
+    place(arena, np.zeros(1), 0.33)
+    arena.step(np.array([COMMANDS.index("stop")]))
+    assert not arena.succeeding[0]
+    arena.step(np.array([COMMANDS.index("backward")]))
+    assert arena.succeeding[0]
+
+
+def test_steps_shrink_and_weak_lessons_come_up_more_often():
+    from experiments.brain_rl import Weakest, step_share
+
+    assert step_share(0, 10) == 1 and 0.1 < step_share(9, 10) < 0.2
+    weakest = Weakest(0)
+    for lesson, success in enumerate((1.0, 0.0)):
+        weakest.note(lesson, type("Played", (), {"succeeding": np.full(4, success)}))
+    assert np.mean([weakest.pick([0, 1]) for _ in range(500)]) > 0.85

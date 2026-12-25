@@ -215,3 +215,13 @@ def test_wrong_input_shape_is_rejected():
         net(motion[..., :-1], detail, legs)
     with pytest.raises(ValueError):
         net(motion[:, :-1], detail, legs)
+
+
+def test_one_route_can_be_redrawn_alone():
+    wiring = build_connectivity()
+    control = wiring.shuffled(3, within_regions=True, only=("motion_input", "arcuate_body"))
+    moved = control.source != wiring.source
+    eyes, compass = wiring.regions["motion_input"], wiring.regions["arcuate_body"]
+    assert moved.any()
+    assert np.isin(wiring.source[moved] % wiring.half_size, np.r_[eyes]).all()
+    assert np.isin(wiring.target[moved], np.r_[compass]).all()

@@ -12,6 +12,7 @@ import csv
 from itertools import product
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from core.connectivity import build_connectivity
@@ -20,14 +21,14 @@ from training.arena import (
     AvoidArena, DistanceArena, HuntArena, HuntPracticeArena, LostPreyArena,
     LostPreyPracticeArena, TurnArena)
 from training.gru import PPOGRU, gru_act
-from training.policy import brain_act, evaluate, make_brain, make_encoder
+from training.policy import BRAIN_STEPS, brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
 from training.steady import SteadyCopy
 from training.trace_rl import TraceRL
 
 
 COPIES = 64
-CHECKPOINTS = 4
+CHECKPOINTS = 18
 SCENES = 1000
 
 
@@ -53,12 +54,32 @@ class EProp(TraceRL):
                          adapt_alertness=False, settles=False)
         self.feedback = torch.randn(len(COMMANDS), 2, brain.half_size) / len(COMMANDS) ** 0.5
 
-    def message(self, chosen, slope, matrix):
-        return torch.einsum("bc,csn->bsn", chosen, self.feedback)
+    def message(self, chosen, slopes, rates, matrix):
+        """Return the same parts as `TraceRL.message`, but without any message between neurons.
+
+        Each neuron hears its feedback while the command is read out, and only its own fading
+        potential connects that to its earlier inputs, which is the eligibility trace.
+        """
+        leak = self.brain.neurons.step_fraction
+        heard = torch.einsum("bc,csn->bsn", chosen, self.feedback) / BRAIN_STEPS
+        carried, influence, pushes, sources = 0.0, 0.0, [], []
+        steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
+        for back, (slope, before, after) in enumerate(reversed(steps)):
+            if back < BRAIN_STEPS:
+                carried = carried + heard * slope
+                influence = influence + heard * after
+            push = leak * carried
+            carried = carried - push
+            pushes.append(push)
+            sources.append(torch.cat((before, before.flip(1)), -1))
+        self.leftover = carried, torch.zeros_like(carried)
+        return torch.stack(pushes), torch.stack(sources), influence
 
 
 class Untrained:
     """Control: the brain as it was drawn at random."""
+
+    lr = 0.0
 
     def __init__(self, brain):
         pass
@@ -85,23 +106,59 @@ METHODS = {
     "arachnet_timed": TimedTraceRL,
     "eprop": EProp,
     "ppo": PPO,
-    "ppo_gru": PPOGRU,
+    # The step size that suited the GRU best on these lessons.
+    "ppo_gru": lambda brain: PPOGRU(brain, lr=1.5e-3),
     "untrained": Untrained,
 }
 
 
-def teach(learner, arenas: list, batches: int, teaching: str):
+def step_share(batch: int, batches: int) -> float:
+    """Return how much of the step size is left, from all of it down to a tenth.
+
+    Smaller steps toward the end of the last lesson let a found solution settle.
+    """
+    return 1 - 0.9 * batch / batches
+
+
+class Weakest:
+    """Pick lessons to practice: what goes badly comes up more often."""
+
+    def __init__(self, seed: int):
+        self._draw, self._marks = np.random.default_rng(seed), {}
+
+    def pick(self, lessons: list[int]) -> int:
+        # What is mastered keeps a small share, or it would be forgotten.
+        need = np.array([max(0.1, 1 - self._marks.get(lesson, 0.0)) for lesson in lessons])
+        return lessons[self._draw.choice(len(lessons), p=need / need.sum())]
+
+    def note(self, lesson: int, arena) -> None:
+        mark = float(np.mean(arena.succeeding))
+        self._marks[lesson] = 0.8 * self._marks.get(lesson, mark) + 0.2 * mark
+
+
+def teach(learner, arenas: list, batches: int, teaching: str, weakest: Weakest, *, last: bool):
     """Train on the last arena and yield after each batch.
 
-    With "mixed" teaching, every new batch is followed by one batch of an earlier lesson in turn,
-    because a brain that only practices the newest lesson forgets the others.
+    With "mixed" teaching, every new batch is followed by one batch of an earlier lesson,
+    because a brain that only practices the newest lesson forgets the others. Once every
+    lesson has been introduced (`last`), the newest one has no fixed place either and the
+    steps shrink.
     """
-    *earlier, newest = arenas
+    newest = len(arenas) - 1
+    mixed = teaching == "mixed" and newest > 0
+
+    def practice(lesson: int) -> None:
+        learner.update(arenas[lesson], arenas[lesson].decisions)
+        weakest.note(lesson, arenas[lesson])
+
+    full = learner.lr
     for batch in range(batches):
-        learner.update(newest, newest.decisions)
-        if teaching == "mixed" and earlier:
-            old = earlier[batch % len(earlier)]
-            learner.update(old, old.decisions)
+        if last:
+            learner.lr = full * step_share(batch, batches)
+        pool = list(range(newest + 1 if last else newest))
+        practice(weakest.pick(pool) if mixed and last else newest)
+        if mixed:
+            practice(weakest.pick(pool))
         yield batch + 1
 
 
@@ -118,15 +175,16 @@ def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
     learner = METHODS[method](brain)
     names = list(LESSONS)[:list(LESSONS).index(lesson) + 1]
     arenas = [PRACTICE.get(name, LESSONS[name])(COPIES, encoder, seed) for name in names]
+    weakest = Weakest(seed)
     # The same brain and learner go through all earlier lessons first.
     for count in range(1, len(names)):
-        for _ in teach(learner, arenas[:count], earlier_batches, teaching):
+        for _ in teach(learner, arenas[:count], earlier_batches, teaching, weakest, last=False):
             pass
     # Every method also gets a slow average of what it learned, and both are scored.
     network, acting = (learner.policy, gru_act) if method == "ppo_gru" else (brain, brain_act)
     steady = SteadyCopy(network)
     rows = []
-    for batch in teach(learner, arenas, batches, teaching):
+    for batch in teach(learner, arenas, batches, teaching, weakest, last=True):
         steady.follow()
         if batch % (batches // CHECKPOINTS) == 0:
             for (copy, scored), name in product(
@@ -149,13 +207,13 @@ def main() -> None:
     parser.add_argument("--scene-seed", type=int, default=999_001)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--teaching", nargs="+", choices=TEACHING, default=["mixed"])
-    parser.add_argument("--earlier-batches", type=int, default=48,
+    parser.add_argument("--earlier-batches", type=int, default=96,
                         help="batches on each earlier lesson before the next one starts")
-    parser.add_argument("--batches", type=int, default=48, help="a multiple of 4")
+    parser.add_argument("--batches", type=int, default=576, help=f"a multiple of {CHECKPOINTS}")
     parser.add_argument("--csv", type=Path)
     args = parser.parse_args()
     if args.batches < CHECKPOINTS or args.batches % CHECKPOINTS:
-        parser.error("--batches must be a multiple of 4")
+        parser.error(f"--batches must be a multiple of {CHECKPOINTS}")
     rows = []
     with ProcessPoolExecutor(args.workers) as pool:
         jobs = product(
