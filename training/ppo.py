@@ -22,6 +22,14 @@ class PPO:
         torch.nn.init.zeros_(self.value.weight)
         self.optimizer = torch.optim.Adam([*brain.parameters(), *self.value.parameters()], lr=lr)
 
+    @property
+    def lr(self) -> float:
+        return self.optimizer.param_groups[0]["lr"]
+
+    @lr.setter
+    def lr(self, value: float) -> None:
+        self.optimizer.param_groups[0]["lr"] = value
+
     def _run(self, motion, detail, legs):
         """Replay (copies, decisions, 2, neurons) and return logits and values."""
         steps = hold(motion[:, 0]).shape[1]

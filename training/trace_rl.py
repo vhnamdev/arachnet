@@ -60,7 +60,7 @@ class TraceRL:
     and source activity, without keeping one trace per connection and arena copy.
     """
 
-    def __init__(self, brain: BrainNetwork, *, lr: float = 3e-3, value_lr: float = 0.03,
+    def __init__(self, brain: BrainNetwork, *, lr: float = 1.5e-3, value_lr: float = 0.03,
                  discount: float = 0.95, trace_decay: float = 0.9,
                  changes_per_run: int = 8, message_decisions: int = 2,
                  right_share: float = 0.3, judge_neurons: bool = True,
