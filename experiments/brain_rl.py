@@ -9,6 +9,7 @@ network is then scored on arena scenes that no training run has used, both as it
 import os
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+import copy
 import csv
 from itertools import product
 from pathlib import Path
@@ -57,6 +58,30 @@ class EProp(TraceRL):
 
     def message(self, chosen, slope, matrix):
         return torch.einsum("bc,csn->bsn", chosen, self.feedback)
+
+
+class KeptCopy:
+    """The best steady copy so far: a new one replaces it only when it is clearly better.
+
+    "Better" is decided on validation scenes of their own, never on those used for scoring.
+    The mean of all lessons has to rise by `RISE` and no lesson may lose more than `LOSS`.
+    """
+
+    EVERY, SCENES, SEED = 8, 500, 313_131
+    RISE, LOSS = 0.02, 0.05
+
+    def __init__(self):
+        self.network, self.marks, self.batch = None, None, 0
+
+    def compare(self, brain, encoder, steady, names, act, batch) -> None:
+        marks = {}
+        for name in names:
+            scenes = LESSONS[name](self.SCENES, encoder, self.SEED)
+            marks[name] = evaluate(brain, scenes, scenes.decisions, act(steady))["success"]
+        if self.marks is None or (
+                np.mean(list(marks.values())) >= np.mean(list(self.marks.values())) + self.RISE
+                and all(marks[n] >= self.marks[n] - self.LOSS for n in names)):
+            self.network, self.marks, self.batch = copy.deepcopy(steady), marks, batch
 
 
 class Untrained:
@@ -146,16 +171,21 @@ def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
     # Every method also gets a slow average of what it learned, and both are scored.
     network, acting = (learner.policy, gru_act) if method == "ppo_gru" else (brain, brain_act)
     steady = SteadyCopy(network)
-    rows = []
+    rows, kept = [], KeptCopy()
+    keeps = os.environ.get("KEEP") == "on"
     for batch in teach(learner, arenas, batches, teaching):
         steady.follow()
+        if keeps and batch % KeptCopy.EVERY == 0:
+            kept.compare(brain, encoder, steady.network, names, acting, batch)
         if batch % (batches // CHECKPOINTS) == 0:
-            for (copy, scored), name in product(
-                    (("learning", network), ("steady", steady.network)), names):
+            copies = [("learning", network), ("steady", steady.network)]
+            if keeps:
+                copies.append(("kept", kept.network))
+            for (which, scored), name in product(copies, names):
                 scenes = LESSONS[name](SCENES, encoder, scene_seed)
                 score = evaluate(brain, scenes, scenes.decisions, acting(scored))
                 rows.append({"wiring": wiring, "method": method, "teaching": teaching, "seed": seed,
-                             "training_runs": batch * COPIES, "copy": copy, "scored_on": name,
+                             "training_runs": batch * COPIES, "copy": which, "scored_on": name,
                              "success": round(score["success"], 4),
                              "reward": round(float(score["reward"]), 3)})
     return rows
