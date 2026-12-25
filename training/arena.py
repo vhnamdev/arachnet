@@ -251,6 +251,7 @@ class AvoidArena(Arena):
     def reset(self) -> dict[str, np.ndarray]:
         super().reset()
         rng, count = self._rng, self.copies
+        self._making_room = np.zeros(count, dtype=bool)
         self.threat = rng.random(count) < 0.5
         self.width = np.where(self.threat, rng.uniform(*self._THREAT_WIDTH_M, count),
                               rng.uniform(*self._PREY_WIDTH_M, count))
@@ -264,6 +265,12 @@ class AvoidArena(Arena):
         stop, forward, backward = (
             command == COMMANDS.index(name) for name in ("stop", "forward", "backward"))
         stalk = (forward & (before > self._WAIT_M[0])) | (stop & (before < self._WAIT_M[1]))
+        if os.environ.get("SAME") == "on":
+            # Draft: prey that is too close asks for the same answer as in `DistanceArena`.
+            only_back, only_stop = DistanceArena._MAKE_ROOM_M
+            self._making_room = (before < only_stop) | (
+                self._making_room & (before < DistanceArena._SAFE_M))
+            stalk = (stalk & (before > only_back)) | (backward & self._making_room)
         make_room = (backward & (before < self._ROOM_M[1])) | (stop & (before > self._ROOM_M[0]))
         self._right = np.where(self.threat, make_room, stalk)
         return self._right.astype(float)
@@ -278,6 +285,8 @@ class AvoidArena(Arena):
             COMMANDS.index(name) for name in ("stop", "forward", "backward"))
         make_room = np.where(self.distance < np.mean(self._ROOM_M), backward, stop)
         stalk = np.where(self.distance > np.mean(self._WAIT_M), forward, stop)
+        if os.environ.get("SAME") == "on":
+            stalk = np.where(self.distance < np.mean(DistanceArena._MAKE_ROOM_M), backward, stalk)
         return np.where(self.threat, make_room, stalk)
 
 

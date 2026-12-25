@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import math
+import os
 
 import numpy as np
 
@@ -20,6 +21,9 @@ FULL_TURN_RAD_S = math.radians(30)
 # Near and far neurons swap over around the distance where stalking begins.
 NEAR_M = 0.60
 NEAR_EDGE_M = 0.10
+# Draft switch: where far neurons start to answer. At NEAR_M they only mirror the near ones; at
+# 1 m the eyes tell near, between and far apart.
+FAR_M = float(os.environ.get("FAR", NEAR_M))
 
 _VELOCITY_FRAMES = 8
 _MIN_VELOCITY_FRAMES = 4
@@ -175,14 +179,15 @@ class SensoryEncoder:
         The fields are those of `ObjectPercept`, with NaN for an unknown width.
         """
         near = 1 / (1 + np.exp((np.asarray(distance_m) - NEAR_M) / NEAR_EDGE_M))
+        far = 1 / (1 + np.exp((FAR_M - np.asarray(distance_m)) / NEAR_EDGE_M))
         width = np.nan_to_num(np.clip(width_m / FULL_WIDTH_M, 0.0, 1.0))
         attention = np.where(is_target, 1.0, _OTHER_OBJECT_GAIN) * position_confidence
         motion = np.stack((
             np.clip(speed_m_s / FULL_SPEED_M_S, 0.0, 1.0),
-            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), near, width, 1.0 - near,
+            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), near, width, far,
         ), axis=-1) * attention[..., None]
         watched = np.logical_and(is_target, in_view)
-        detail = np.stack((certainty, 1.0 - certainty, near, width, 1.0 - near), axis=-1)
+        detail = np.stack((certainty, 1.0 - certainty, near, width, far), axis=-1)
         detail = detail * watched[..., None]
         # The strongest object wins a neuron, so several objects cannot add up to one.
         return {

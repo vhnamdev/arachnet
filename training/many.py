@@ -11,7 +11,7 @@ import torch
 from core.connectivity import INPUT_REGIONS
 from interfaces.sensory import (
     _OTHER_OBJECT_GAIN, EYE_REGIONS, FULL_CLOSING_M_S, FULL_SPEED_M_S, FULL_WIDTH_M,
-    NEAR_EDGE_M, NEAR_M)
+    FAR_M, NEAR_EDGE_M, NEAR_M)
 
 from .arena import REWARD_KINDS
 from .policy import BRAIN_STEPS, TEMPERATURE, CommandReadout
@@ -66,12 +66,13 @@ class ManyBrains:
         legs = torch.as_tensor(np.stack([o["leg_input"] for o in observations]), device=self.device)
         bearing, distance, speed, closing, width, in_view, sure, trust, target, on = seen.unbind(-1)
         near = 1 / (1 + torch.exp((distance - NEAR_M) / NEAR_EDGE_M))
+        far = 1 / (1 + torch.exp((FAR_M - distance) / NEAR_EDGE_M))
         width = (width / FULL_WIDTH_M).clamp(0, 1)
         attention = torch.where(target > 0, 1.0, _OTHER_OBJECT_GAIN) * trust * on
         motion = torch.stack(((speed / FULL_SPEED_M_S).clamp(0, 1),
                               (closing / FULL_CLOSING_M_S).clamp(0, 1),
-                              near, width, 1 - near), -1) * attention[..., None]
-        detail = torch.stack((sure, 1 - sure, near, width, 1 - near), -1)
+                              near, width, far), -1) * attention[..., None]
+        detail = torch.stack((sure, 1 - sure, near, width, far), -1)
         detail = detail * (target * in_view * on)[..., None]
         external = torch.zeros(*bearing.shape, 2, self.half, device=self.device)
         for name, (channel, preferred, spacing), values in zip(
