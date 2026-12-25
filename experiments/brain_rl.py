@@ -129,7 +129,7 @@ def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
     torch.set_num_threads(1)
     torch.set_flush_denormal(True)
     torch.manual_seed(seed)
-    connectivity = build_connectivity()
+    connectivity = build_connectivity(int(os.environ.get("SIZE", 512)))
     if wiring != "spider":
         connectivity = connectivity.shuffled(seed, within_regions=wiring == "random_inside")
     brain = make_brain(connectivity, seed)
