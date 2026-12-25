@@ -30,7 +30,7 @@ import os
 import torch
 from torch.distributions import Categorical
 
-from core.connectivity import INPUT_REGIONS
+from core.connectivity import EYE_REGIONS, INPUT_REGIONS, arcuate_columns
 from core.network import BrainNetwork
 from interfaces.motor import COMMANDS
 
@@ -56,6 +56,8 @@ _TRACE_DECISIONS = 24
 # Draft switch: "" (two decisions), "skip" (jump to the moment that mattered), "long" (whole run),
 # "far" (two decisions as before, and what is left walks on through the whole run).
 _REACH = os.environ.get("REACH", "")
+# Draft switch: how much of its change a compass column shares with each neighboring column.
+_NEAR = float(os.environ.get("NEAR", 0))
 
 
 class TraceRL:
@@ -279,6 +281,8 @@ class TraceRL:
             change, bias_change = change + more, bias_change + more_bias
         elif _REACH == "long":
             change, bias_change = self._whole_run(credit)
+        if _NEAR:
+            change = self._share_with_neighbors(change)
         value_change = torch.einsum("tb,tbf->f", credit, features[:-1])
         size = self._blame_by_kind(run, features, start) if self.judge_neurons else None
 
@@ -324,6 +328,43 @@ class TraceRL:
         push = push * self.brain.neurons.step_fraction * BRAIN_STEPS
         sources = torch.stack(self.far["source"][:count])
         return push.reshape(-1, half).T @ sources.reshape(-1, 2 * half), push.sum((0, 1, 2))
+
+    def _share_with_neighbors(self, change: torch.Tensor) -> torch.Tensor:
+        """Let the arcuate columns next to a column learn half of what it learns.
+
+        A neighbor learns the same thing turned by one column: links between columns move at
+        both ends. The eyes reach only their own column, so those links are left alone.
+        """
+        half, here = self.brain.half_size, self.brain.regions["arcuate_body"]
+        count = here.stop - here.start
+        column = torch.as_tensor(arcuate_columns(count))
+        # ring[r] lists the neurons of column r around the body, left side first: 0-7 on the
+        # same side from front to back, 8-15 on the other side from back to front.
+        same = torch.stack([torch.nonzero(column == c)[:, 0] for c in range(8)]) + here.start
+        ring = torch.cat((same, same.flip(0) + half))
+        mirror = torch.arange(2 * half).roll(half)
+
+        def blend(x, *dims):
+            sides = sum(x.roll([k] * len(dims), dims) for k in (-1, 1))
+            return (x + _NEAR * sides) / (1 + 2 * _NEAR)
+
+        out = change.clone()
+        others = torch.ones(half, dtype=bool)
+        others[here] = False
+        # From the columns to other regions.
+        out[:, ring] = blend(change[:, ring], 1)
+        # Into the columns, around the whole ring: the right side mirrors the left.
+        whole = torch.cat((change[same], change[same.flip(0)][..., mirror]))
+        plain = others.clone()
+        for name in EYE_REGIONS:
+            plain[self.brain.regions[name]] = False
+        plain = plain.repeat(2)
+        into = out[same]
+        into[..., plain] = blend(whole[..., plain], 0)[:8]
+        between = blend(whole[..., ring], 0, 2)[:8]
+        into[..., ring] = between
+        out[same] = into
+        return out
 
     def _walk_on(self, credit: torch.Tensor):
         """Carry what is left of every short message on through the rest of the run, in one walk.
