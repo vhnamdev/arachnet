@@ -26,6 +26,7 @@ _DISTANCE_ERROR_M = 0.04
 _SPEED_ERROR_M_S = 0.01
 _WIDTH_ERROR_M = 0.025
 _MIN_DISTANCE_M = 0.30
+_LEG_GAIN = 1.5  # as in encode_legs
 # Assumed error of the motion felt through the legs. Not measured on a robot.
 _LEG_ERROR = 0.10
 _TOUCH_M = 0.32
@@ -71,6 +72,7 @@ class Arena:
         self.width = rng.uniform(0.08, 0.22, count)
         self._last = np.zeros(count, dtype=int)
         self._walked = self._turned = np.zeros(count)
+        self._turned_lately = np.zeros(count)
         return self.observe()
 
     @property
@@ -144,7 +146,19 @@ class Arena:
         slip = 1 + _LEG_ERROR * self._leg_rng.standard_normal((2, self.copies))
         if os.environ.get("LEGS") == "off":  # draft control: same size, silent legs
             slip = 0 * slip
-        return encode_legs(self._walked * slip[0], self._turned * slip[1], self.encoder.leg_neurons)
+        turned = self._turned * slip[1]
+        drive = encode_legs(self._walked * slip[0], turned, self.encoder.leg_neurons)
+        fade_s = float(os.environ.get("LEGSUM", 0))
+        if fade_s:
+            # Draft (Nam's idea): every second turning neuron adds up the turning it feels and
+            # forgets it slowly. It is never told when the prey vanished; slips add up too.
+            self._turned_lately = self._turned_lately * math.exp(-DECISION_S / fade_s)
+            self._turned_lately = self._turned_lately + turned * DECISION_S
+            share = np.stack((self._turned_lately, -self._turned_lately), -1) / math.pi
+            pair = self.encoder.leg_neurons // 4
+            drive[..., 1:pair:2] = _LEG_GAIN * np.clip(share, 0, 1)[..., None]
+            drive[..., pair + 1:2 * pair:2] = _LEG_GAIN * np.clip(-share, 0, 1)[..., None]
+        return drive
 
 
 class TurnArena(Arena):
