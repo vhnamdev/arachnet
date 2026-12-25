@@ -117,6 +117,14 @@ METHODS = {
 }
 
 
+def step_share(batch: int, batches: int) -> float:
+    """Draft FADE: how much of the step size is left, from all of it down to a tenth.
+
+    Smaller steps toward the end of the last lesson let a found solution settle.
+    """
+    return 1 - 0.9 * batch / batches if os.environ.get("FADE") == "on" else 1.0
+
+
 def teach(learner, arenas: list, batches: int, teaching: str):
     """Train on the last arena and yield after each batch.
 
@@ -142,7 +150,12 @@ def teach(learner, arenas: list, batches: int, teaching: str):
             mark = float(np.mean(arena.succeeding))
             learner.marks[type(arena)] = 0.8 * learner.marks.get(type(arena), mark) + 0.2 * mark
 
+    # TraceRL sets its step from `lr` before each change; PPO keeps it in the optimizer.
+    group = learner.optimizer.param_groups[0] if hasattr(learner, "optimizer") else {"lr": 0}
+    full = getattr(learner, "lr", group["lr"])
     for batch in range(batches):
+        if everything:
+            learner.lr = group["lr"] = full * step_share(batch, batches)
         practice(weakest() if weak_first and everything else newest)
         if teaching == "mixed" and earlier:
             practice(weakest() if weak_first else earlier[batch % len(earlier)])

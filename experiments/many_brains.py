@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from core.connectivity import build_connectivity
-from experiments.brain_rl import COPIES, LESSONS, PRACTICE, KeptCopy
+from experiments.brain_rl import COPIES, LESSONS, PRACTICE, KeptCopy, step_share
 from training.many import LateEncoder, ManyBrains, ManyTraceRL
 from training.policy import make_brain, make_encoder
 
@@ -57,6 +57,7 @@ def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches
         if last:
             steady = [brains.strength.clone(), brains.bias.clone()]
         for batch in range(batches if last else earlier):
+            learner.lr = lr * step_share(batch, batches) if last else lr
             pool, newest = list(range(known if last else known - 1)), known - 1
             practice([weakest(n, pool) if weak and last and known > 1 else newest for n in everyone])
             if known > 1:
