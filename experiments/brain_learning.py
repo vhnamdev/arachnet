@@ -35,11 +35,13 @@ def make_trials(net: BrainNetwork, count: int, generator: torch.Generator, *, no
         drive = noise * torch.randn(count, steps, 2, neurons, generator=generator)
         drive[torch.arange(count), :cue, side] += 1.5 * bump[:, None]
         drives.append(drive)
+    # The body does not move here, so the legs feel nothing.
+    drives.append(torch.zeros(count, steps, 2, net.input_size("leg_input")))
     return *drives, side * len(ACTIONS) + action
 
 
-def answer(net: BrainNetwork, motion, detail) -> torch.Tensor:
-    rates, _ = net(motion, detail)
+def answer(net: BrainNetwork, *drives) -> torch.Tensor:
+    rates, _ = net(*drives)
     return net.action_rates(rates)[:, -round(ANSWER_S / net.dt):].mean(1).flatten(1)
 
 
@@ -52,13 +54,13 @@ def train(size: int, seed: int, updates: int, *, shuffled: bool, inputs: int | N
 
     def accuracy() -> float:
         with torch.inference_mode():
-            motion, detail, label = held_out
-            return (answer(net, motion, detail).argmax(1) == label).float().mean().item()
+            *drives, label = held_out
+            return (answer(net, *drives).argmax(1) == label).float().mean().item()
 
     before, start = accuracy(), time.perf_counter()
     for _ in range(updates):
-        motion, detail, label = make_trials(net, 64, training)
-        loss = cross_entropy(10 * answer(net, motion, detail), label)
+        *drives, label = make_trials(net, 64, training)
+        loss = cross_entropy(10 * answer(net, *drives), label)
         optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)

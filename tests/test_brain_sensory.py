@@ -8,7 +8,7 @@ import torch
 from core.action_rules import ActionRules
 from core.connectivity import ACTIONS
 from core.network import BrainNetwork
-from interfaces.sensory import ObjectPercept, SensoryEncoder, VisionPercepts
+from interfaces.sensory import ObjectPercept, SensoryEncoder, VisionPercepts, encode_legs
 from nervous_system.arcuate_body.spatial_projection import BodyCamera
 from nervous_system.optic_neuroplis.motion_detector import CameraView
 from nervous_system.optic_neuroplis.shared_memory import ObjectRecord, SharedVisionMemory
@@ -108,6 +108,18 @@ def test_encoded_drive_runs_through_the_brain():
     drive = encoder.encode([TARGET])
     motion, detail = (torch.tensor(drive[name], dtype=torch.float32).expand(1, 10, -1, -1)
                       for name in ("motion_input", "detail_input"))
-    rates, _ = net(motion, detail)
+    legs = torch.zeros(1, 10, 2, net.input_size("leg_input"))
+    rates, _ = net(motion, detail, legs)
     assert torch.all(rates.isfinite())
     assert rates[0, -1, 0, net.regions["mushroom_cells"]].max() > 0
+
+
+def test_legs_report_the_present_motion_on_the_side_it_goes_to():
+    # Turning left while walking, then turning right on the spot.
+    drive = encode_legs(np.array([0.1, 0.0]), np.array([0.4, -0.4]), 8)
+    assert drive.shape == (2, 2, 8)
+    left, right = drive[0]
+    assert left[:2].min() > 0 and np.all(left[2:4] == 0) and left[4:6].min() > 0
+    assert np.all(right[:2] == 0) and right[2:4].min() > 0
+    np.testing.assert_array_equal(drive[1][:, :4], drive[0][::-1, :4])
+    assert np.all(drive[1][:, 4:] == 0)

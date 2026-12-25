@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from core.connectivity import INPUT_CHANNELS, INPUT_REACH_RAD, INPUT_REGIONS, input_tuning
+from core.connectivity import EYE_REGIONS, INPUT_CHANNELS, INPUT_REACH_RAD, input_tuning
 from nervous_system.arcuate_body.spatial_projection import BodyCamera
 from nervous_system.optic_neuroplis.motion_detector import CameraView
 from nervous_system.optic_neuroplis.shared_memory import SharedVisionMemory
@@ -15,6 +15,8 @@ from nervous_system.optic_neuroplis.shared_memory import SharedVisionMemory
 FULL_SPEED_M_S = 0.15
 FULL_CLOSING_M_S = 0.30
 FULL_WIDTH_M = 0.60
+FULL_WALK_M_S = 0.15
+FULL_TURN_RAD_S = math.radians(30)
 # Near and far neurons swap over around the distance where stalking begins.
 NEAR_M = 0.60
 NEAR_EDGE_M = 0.10
@@ -108,6 +110,20 @@ def camera_half_view_rad(camera: BodyCamera) -> float:
     return math.atan2(camera.intrinsics[0, 2] + 0.5, camera.intrinsics[0, 0])
 
 
+def encode_legs(
+    walked_m_s: np.ndarray, turned_rad_s: np.ndarray, neurons: int, *, gain: float = 1.5
+) -> np.ndarray:
+    """Encode the body's own motion as the legs feel it, giving (..., 2 sides, neurons).
+
+    Each side splits evenly into turning toward it, turning away, walking forward and walking
+    backward. The brain is told only how fast it moves now, never how far it has turned.
+    """
+    toward = np.stack((turned_rad_s, -turned_rad_s), -1) / FULL_TURN_RAD_S
+    ahead = np.stack((walked_m_s, walked_m_s), -1) / FULL_WALK_M_S
+    channels = np.clip(np.stack((toward, -toward, ahead, -ahead), -1), 0.0, 1.0)
+    return gain * np.repeat(channels, neurons // channels.shape[-1], axis=-1)
+
+
 class SensoryEncoder:
     """Spread each measurement over neurons tuned to bearings on their own side.
 
@@ -121,10 +137,13 @@ class SensoryEncoder:
     MOTION_CHANNELS = ("speed", "closing", "distance", "width")
     DETAIL_CHANNELS = ("certainty", "doubt", "distance", "width")
 
-    def __init__(self, motion_neurons: int, detail_neurons: int, *, gain: float = 1.5):
+    def __init__(
+        self, motion_neurons: int, detail_neurons: int, leg_neurons: int = 8, *, gain: float = 1.5
+    ):
         if min(motion_neurons, detail_neurons) < INPUT_CHANNELS:
             raise ValueError("Each region needs at least one neuron per channel")
         self.gain = gain
+        self.leg_neurons = leg_neurons
         self._motion = self._layout("motion_input", motion_neurons)
         self._detail = self._layout("detail_input", detail_neurons)
 
@@ -142,7 +161,7 @@ class SensoryEncoder:
         """Return drive for each sensory region, shaped (2 sides, neurons per side)."""
         if not percepts:
             return {name: np.zeros((2, len(layout[0])))
-                    for name, layout in zip(INPUT_REGIONS, (self._motion, self._detail))}
+                    for name, layout in zip(EYE_REGIONS, (self._motion, self._detail))}
         fields = {
             name: np.array([getattr(item, name) for item in percepts], dtype=float)
             for name in ObjectPercept.__dataclass_fields__
@@ -171,7 +190,7 @@ class SensoryEncoder:
         return {
             name: self.gain * self._bumps(layout, np.asarray(bearing_rad), values).max(axis=-3)
             for name, layout, values in zip(
-                INPUT_REGIONS, (self._motion, self._detail), (motion, detail))
+                EYE_REGIONS, (self._motion, self._detail), (motion, detail))
         }
 
     @staticmethod

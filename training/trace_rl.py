@@ -164,10 +164,11 @@ class TraceRL:
         curiosity = self.curiosity + _BORED_CURIOSITY * self.boredom
 
         for decision in range(decisions + 1):
-            motion, detail = as_drive(observation)
+            motion, detail, legs = as_drive(observation)
             external = torch.zeros_like(potential)
             external[..., brain.regions["motion_input"]] = motion
             external[..., brain.regions["detail_input"]] = detail
+            external[..., brain.regions["leg_input"]] = legs
             for _ in range(BRAIN_STEPS):
                 current = brain.synapses.current(matrix, rates[-1]) + external
                 potential = neurons(potential, current)

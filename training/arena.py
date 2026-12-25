@@ -9,7 +9,7 @@ import math
 import numpy as np
 
 from interfaces.motor import COMMANDS
-from interfaces.sensory import SensoryEncoder
+from interfaces.sensory import SensoryEncoder, encode_legs
 
 
 DECISION_S = 0.2
@@ -25,6 +25,8 @@ _DISTANCE_ERROR_M = 0.04
 _SPEED_ERROR_M_S = 0.01
 _WIDTH_ERROR_M = 0.025
 _MIN_DISTANCE_M = 0.30
+# Assumed error of the motion felt through the legs. Not measured on a robot.
+_LEG_ERROR = 0.10
 _TOUCH_M = 0.32
 _TOUCH_COST = 0.5
 _SWITCH_COST = 0.05
@@ -54,6 +56,8 @@ class Arena:
         self.copies = copies
         self.encoder = encoder
         self._rng = np.random.default_rng(seed)
+        # Separate, so the scenes stay the same as without legs.
+        self._leg_rng = np.random.default_rng([seed, 1])
         self.reset()
 
     def reset(self) -> dict[str, np.ndarray]:
@@ -65,6 +69,7 @@ class Arena:
         self.velocity = rng.uniform(*self.speed_m_s, count)[:, None] * _unit(course)
         self.width = rng.uniform(0.08, 0.22, count)
         self._last = np.zeros(count, dtype=int)
+        self._walked = self._turned = np.zeros(count)
         return self.observe()
 
     @property
@@ -93,6 +98,7 @@ class Arena:
             vector[:] = np.stack((cos * x + sin * y, cos * y - sin * x), axis=1)
         distance = np.linalg.norm(self.position, axis=1, keepdims=True)
         self.position *= np.maximum(1.0, _MIN_DISTANCE_M / np.maximum(distance, 1e-6))
+        self._walked, self._turned = walk / DECISION_S, turn / DECISION_S
         self.kinds = self._judge(command, before, was_seen, was_left)
         self._last = command.copy()
         return self.observe(), self.kinds.sum(1)
@@ -129,7 +135,13 @@ class Arena:
             "position_confidence": np.ones(self.copies),
             "is_target": np.ones(self.copies, dtype=bool),
         }
-        return self.encoder.encode_arrays(**{k: v[:, None] for k, v in fields.items()})
+        eyes = self.encoder.encode_arrays(**{k: v[:, None] for k, v in fields.items()})
+        return {**eyes, "leg_input": self._feel_legs()}
+
+    def _feel_legs(self) -> np.ndarray:
+        """Return the drive from the legs, which misjudge every step a little."""
+        slip = 1 + _LEG_ERROR * self._leg_rng.standard_normal((2, self.copies))
+        return encode_legs(self._walked * slip[0], self._turned * slip[1], self.encoder.leg_neurons)
 
 
 class TurnArena(Arena):
@@ -211,6 +223,124 @@ class DistanceArena(Arena):
         walk = np.where(self.distance < NEAR_M, COMMANDS.index("stop"), COMMANDS.index("forward"))
         make_room = self.distance < np.mean(self._MAKE_ROOM_M)
         return np.where(make_room, COMMANDS.index("backward"), walk)
+
+
+class AvoidArena(Arena):
+    """Tell a threat from prey by its width: make room for the wide one, stalk the small one.
+
+    Both start at the same distances and come closer at the same speeds. The widths and the
+    distances are assumptions, because no measurements for C. salei were found.
+    """
+
+    decisions = 16
+    steady = 0.8
+    pays_while_touching = True
+    distance_m = (0.45, 0.95)
+    speed_m_s = (0.0, 0.08)
+
+    _PREY_WIDTH_M, _THREAT_WIDTH_M = (0.08, 0.22), (0.36, 0.60)
+    # Walking up is right above the first distance, standing still below the second.
+    _WAIT_M = (0.55, 0.65)
+    # Backing off is right below the second distance, standing still above the first.
+    _ROOM_M = (0.90, 1.00)
+    _BEARING_RAD = math.radians(20)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        super().reset()
+        rng, count = self._rng, self.copies
+        self.threat = rng.random(count) < 0.5
+        self.width = np.where(self.threat, rng.uniform(*self._THREAT_WIDTH_M, count),
+                              rng.uniform(*self._PREY_WIDTH_M, count))
+        bearing = rng.uniform(-self._BEARING_RAD, self._BEARING_RAD, count)
+        self.position = rng.uniform(*self.distance_m, count)[:, None] * _unit(bearing)
+        toward = bearing + math.pi + rng.uniform(-0.4, 0.4, count)
+        self.velocity = np.linalg.norm(self.velocity, axis=1)[:, None] * _unit(toward)
+        return self.observe()
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        stop, forward, backward = (
+            command == COMMANDS.index(name) for name in ("stop", "forward", "backward"))
+        stalk = (forward & (before > self._WAIT_M[0])) | (stop & (before < self._WAIT_M[1]))
+        make_room = (backward & (before < self._ROOM_M[1])) | (stop & (before > self._ROOM_M[0]))
+        self._right = np.where(self.threat, make_room, stalk)
+        return self._right.astype(float)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return self._right
+
+    def rule(self) -> np.ndarray:
+        """Return the hand-written reference: back off from a threat, stalk prey."""
+        stop, forward, backward = (
+            COMMANDS.index(name) for name in ("stop", "forward", "backward"))
+        make_room = np.where(self.distance < np.mean(self._ROOM_M), backward, stop)
+        stalk = np.where(self.distance > np.mean(self._WAIT_M), forward, stop)
+        return np.where(self.threat, make_room, stalk)
+
+
+class LostPreyArena(Arena):
+    """Turn to where the prey was last seen, after it has vanished from every sense.
+
+    C. salei walks back to a lost fly from the memory of its own movements (Seyfarth et al.
+    1982, doi 10.1007/BF00300103). Here only the turn is asked for.
+    """
+
+    decisions = 45
+    steady = 1.0
+    distance_m = (0.8, 1.4)
+    speed_m_s = (0.0, 0.0)
+
+    _SEEN_DECISIONS = 5
+    _BEARING_RAD = (math.radians(45), math.radians(150))
+    _FACING_RAD = math.radians(15)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        self._age = 0
+        self._seen_for = np.full(self.copies, self._SEEN_DECISIONS)
+        super().reset()
+        rng, count = self._rng, self.copies
+        bearing = rng.uniform(*self._BEARING_RAD, count) * rng.choice([-1, 1], count)
+        self.position = self.distance[:, None] * _unit(bearing)
+        return self.observe()
+
+    def step(self, command: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        self._age += 1
+        self._bearing_before = self.bearing
+        return super().step(command)
+
+    def observe(self) -> dict[str, np.ndarray]:
+        seen = (self._age < self._seen_for)[:, None, None]
+        return {name: drive if name == "leg_input" else drive * seen
+                for name, drive in super().observe().items()}
+
+    def _reward(self, command: np.ndarray, before: np.ndarray) -> np.ndarray:
+        # Turning toward the prey is right until it is ahead, and standing still after that.
+        # Paid only for facing it, the networks tried stayed near zero.
+        left, right = (command == COMMANDS.index(n) for n in ("turn_left", "turn_right"))
+        away = np.abs(self._bearing_before) > self._FACING_RAD
+        toward = np.where(self._bearing_before > 0, left, right)
+        return np.where(away, toward, command == COMMANDS.index("stop")).astype(float)
+
+    @property
+    def succeeding(self) -> np.ndarray:
+        return np.abs(self.bearing) <= self._FACING_RAD
+
+    def rule(self) -> np.ndarray:
+        """Return the hand-written reference: keep turning until the prey is straight ahead."""
+        side = np.where(
+            self.bearing > 0, COMMANDS.index("turn_left"), COMMANDS.index("turn_right"))
+        return np.where(np.abs(self.bearing) < math.radians(5), COMMANDS.index("stop"), side)
+
+
+class LostPreyPracticeArena(LostPreyArena):
+    """The lost prey as it is trained: in half of the runs it vanishes later, at any moment of
+    the turn, so memories of every length are practiced. Scoring uses `LostPreyArena`."""
+
+    def reset(self) -> dict[str, np.ndarray]:
+        super().reset()
+        later = self._rng.integers(self._SEEN_DECISIONS, self.decisions, self.copies)
+        self._seen_for = np.where(self._rng.random(self.copies) < 0.5, later, self._SEEN_DECISIONS)
+        return self.observe()
 
 
 class HuntArena(Arena):

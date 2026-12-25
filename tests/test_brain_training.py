@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 import torch
 
-from core.connectivity import build_connectivity
+from core.connectivity import INPUT_REGIONS, build_connectivity
 from interfaces.motor import COMMANDS, MotorDecoder
 from training.arena import (
-    DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, DistanceArena, HuntArena,
-    HuntPracticeArena, TurnArena,
+    DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, AvoidArena, DistanceArena,
+    HuntArena, HuntPracticeArena, LostPreyArena, TurnArena,
 )
 from training.policy import (
     BRAIN_STEPS, TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
@@ -255,6 +255,30 @@ def test_the_hand_written_rule_solves_the_distance_lesson(brain):
     assert measure(arena, arena.decisions, lambda _: arena.rule())["success"] > 0.9
 
 
+def test_a_wide_threat_and_small_prey_need_different_answers(brain):
+    arena = AvoidArena(2, make_encoder(brain), 0)
+    place(arena, np.zeros(2), 0.8)
+    arena.threat = np.array([True, False])
+    arena.step(np.full(2, COMMANDS.index("backward")))
+    assert arena.succeeding.tolist() == [True, False]
+
+
+@pytest.mark.parametrize("lesson", [AvoidArena, LostPreyArena])
+def test_the_hand_written_rule_solves_the_newer_lessons(brain, lesson):
+    arena = lesson(200, make_encoder(brain), 3)
+    assert measure(arena, lesson.decisions, lambda _: arena.rule())["success"] > 0.98
+
+
+def test_lost_prey_vanishes_from_the_eyes_while_the_legs_keep_feeling_the_turn(brain):
+    arena = LostPreyArena(4, make_encoder(brain), 0)
+    first = arena.observe()
+    for _ in range(6):
+        later, _ = arena.step(np.full(4, COMMANDS.index("turn_left")))
+    assert first["motion_input"].any() and first["leg_input"].max() == 0
+    assert not later["motion_input"].any() and not later["detail_input"].any()
+    assert later["leg_input"][:, 0].max() > 0
+
+
 def test_hunt_practice_starts_more_often_around_the_border(brain):
     encoder = make_encoder(brain)
     hunt, practice = HuntArena(1000, encoder, 0), HuntPracticeArena(1000, encoder, 0)
@@ -304,7 +328,7 @@ def test_the_gru_itself_chooses_the_commands_it_learns_from(brain):
 
 def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
     learner = PPOGRU(brain)
-    drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in ("motion_input", "detail_input")]
+    drives = [torch.rand(3, 5, 2, brain.input_size(name)) for name in INPUT_REGIONS]
     whole, _ = learner._run(*drives)
     act, state, steps = gru_act(learner.policy), None, []
     for step in range(5):

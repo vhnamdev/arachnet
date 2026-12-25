@@ -1,11 +1,11 @@
 # Tiến độ dự án
 
-Cập nhật: 24/12/2026
+Cập nhật: 25/12/2026
 
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Học được bài quay về phía mục tiêu và bài gần/xa, bài săn mới đạt khoảng 50%. Chưa chạy cả vòng trên robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Não nhận thêm cảm giác từ chân. Học được bài quay, giữ khoảng cách và né vật to, bài săn đạt khoảng 66%, bài tìm mồi đã mất dấu mới đạt khoảng 24%. Chưa chạy cả vòng trên robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,26 +31,28 @@ Cập nhật: 24/12/2026
 
 ## Việc tiếp theo
 
-Giúp não học được cách đứng lại khi đã tới gần (bài 2), rồi dạy bài tránh.
+Giúp não giữ được bài tìm mồi đã mất dấu khi học đủ năm bài, rồi đo lần cuối trên seed và cảnh mới.
 
 ## Lõi bộ não
 
 | Phần | Nội dung |
 |---|---|
-| [Dây nối](core/connectivity.py) | 7 vùng, 11 đường nối giữa và trong các vùng, mỗi đường ghi rõ có căn cứ ở *C. salei* hay là giả định. Đổi cỡ não bằng `size`. Có bản đối chứng nối ngẫu nhiên |
+| [Dây nối](core/connectivity.py) | 8 vùng, 13 đường nối giữa và trong các vùng, mỗi đường ghi rõ có căn cứ ở *C. salei* hay là giả định. Đổi cỡ não bằng `size`. Có bản đối chứng nối ngẫu nhiên |
 | [Nơ-ron](core/neuron.py) | Tín hiệu liên tục từ 0 đến 1, có rò theo thời gian. Hằng số thời gian là siêu tham số chỉnh tay |
 | [Khớp nối](core/synapse.py) | Độ mạnh được huấn luyện, hai nửa trái phải dùng chung |
 | [Mạng](core/network.py) | Ghép các phần trên và chạy theo bước 20 ms |
 
-**Thể nấm:** mỗi bên có 64 tế bào nhỏ gom vào 16 nơ-ron đầu ra. Chỉ nhóm đầu ra nối sang vùng khác và sang bên kia.
+**Thể nấm:** mỗi bên có 56 tế bào nhỏ gom vào 16 nơ-ron đầu ra. Chỉ nhóm đầu ra nối sang vùng khác và sang bên kia.
+
+**Cảm giác từ chân:** mỗi bên có 8 nơ-ron nhận tốc độ đi và tốc độ xoay hiện tại, không nhận góc đã xoay. Chúng nối vào thể nấm và thể vòng cung, theo Babu và Barth (1984). Cách mã hóa và sai số 10% là giả định.
 
 **Thể vòng cung:** 16 cột, mỗi cột canh một hướng 22,5°. Tín hiệu đi vào đúng cột theo hướng. Cột cùng hướng và cột sát bên kích thích, các cột còn lại ức chế. Dấu cộng trừ cố định, độ mạnh được huấn luyện. Trước khi huấn luyện, vùng này giữ một hướng ít nhất 2 giây sau khi tín hiệu tắt, chọn hướng mạnh hơn khi có hai tín hiệu, và chuyển sang hướng mới trong 2 giây. Chưa kiểm tra xem khả năng này còn giữ được sau khi huấn luyện.
 
 **Đầu ra:** mỗi bên có 8 nơ-ron đi xuống, [chia đều](interfaces/motor.py) thành bốn nhóm: tiến, lùi, rẽ, đứng lại. Nhóm rẽ ở nửa trái ra lệnh rẽ trái, ở nửa phải ra lệnh rẽ phải. Nhóm hoạt động mạnh nhất quyết định lệnh, tất cả im thì robot đứng yên. Cách chia này là giả định, chưa có số liệu của nhện. Trong MuJoCo, robot tiến, lùi, rẽ trái và rẽ phải đúng theo mức hoạt động đặt sẵn.
 
-Bản 512 nơ-ron có **13.736** độ mạnh cần học. [Bài thử học](experiments/brain_learning.py) dùng tín hiệu nhân tạo, yêu cầu nhớ bên và loại tín hiệu 0,4 giây sau khi tắt. Trên 1.000 mẫu mới, cấu trúc nhện đạt **100%** và **100%** ở seed 0 và 1, nối ngẫu nhiên đạt **100%** và **77,1%** (đoán bừa 12,5%). Hai seed là quá ít để kết luận cấu trúc nào tốt hơn.
+Bản 512 nơ-ron có **13.928** độ mạnh cần học. [Bài thử học](experiments/brain_learning.py) dùng tín hiệu nhân tạo, yêu cầu nhớ bên và loại tín hiệu 0,4 giây sau khi tắt. Trên 1.000 mẫu mới, cấu trúc nhện đạt **100%** và **100%** ở seed 0 và 1, nối ngẫu nhiên đạt **100%** và **77,1%** (đoán bừa 12,5%). Số này đo trước khi có cảm giác từ chân. Hai seed là quá ít để kết luận cấu trúc nào tốt hơn.
 
-Số nơ-ron từng vùng, hằng số thời gian, tỉ lệ 64/16, luật cột gần và xa, cách mã hóa đầu ra, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
+Số nơ-ron từng vùng, hằng số thời gian, tỉ lệ 56/16, luật cột gần và xa, cách mã hóa đầu ra, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
 
 ## Nối vision vào não
 
@@ -73,11 +75,13 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 
 ## Huấn luyện não
 
-[Sân tập 2D](training/arena.py) có một robot và một vật nhỏ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi 0,2 giây não chọn một lệnh. Có ba bài, dạy lần lượt, và khi học bài mới thì ôn xen kẽ các bài cũ:
+[Sân tập 2D](training/arena.py) có một robot và một vật nhỏ. Tốc độ đi (12,5 cm/s) và rẽ (23,5°/s) đo từ robot MuJoCo. Mỗi 0,2 giây não chọn một lệnh. Có năm bài, dạy lần lượt, và khi học bài mới thì ôn xen kẽ các bài cũ:
 
 1. **Quay:** đưa vật vào tầm camera và giữ ở đó.
-2. **Gần/xa:** vật gần thì đứng yên, vật xa thì đi tới.
-3. **Săn:** tiến lại vật nhỏ đang đi 2 đến 5 cm/s, rồi đứng rình trong vòng 60 cm.
+2. **Khoảng cách:** vật quá gần thì lùi, vừa tầm thì đứng yên, xa thì đi tới.
+3. **Né vật to:** vật rộng thì lùi ra xa, vật nhỏ thì lại gần rồi đứng rình. Bề rộng và khoảng cách là giả định.
+4. **Tìm mồi đã mất dấu:** mồi lệch 45 đến 150°, hiện ra 1 giây rồi biến mất. Não phải xoay về đúng hướng đó, lệch không quá 15°, rồi dừng.
+5. **Săn:** tiến lại vật nhỏ đang đi 2 đến 5 cm/s, rồi đứng rình trong vòng 60 cm.
 
 Phần thưởng và phạt có sáu loại, giống nhau cho mọi cách học: điểm của bài, chạm vào vật, đổi lệnh, quay đúng phía, để mất vật và đứng không khi vật còn xa.
 
@@ -108,6 +112,17 @@ Bản **tự lắng** (`settles=True`, đang là tùy chọn) nhớ riêng đi�
 | GRU dạy bằng PPO | 98,2 / 94,8% | 91,8 / 83,1% | 65,8 / 59,1% |
 
 Nối kiểu nhện hơn GRU 4,5 điểm ở bài khoảng cách (khoảng tin cậy 95%: 2,1 đến 7,0). So với nối ngẫu nhiên thì không phân biệt được ở bài nào: khoảng cách -0,8 (-1,8 đến 0,2), săn 0,0 (-1,7 đến 1,7). Mức hơn 2,3 điểm ở bài săn trong bảng trước không lặp lại. Nếu chấm chính các não này ở mốc 40 cm cũ (cảnh 31337), nối kiểu nhện được 85,8% và nối ngẫu nhiên 90,6%.
+
+**Năm bài với cảm giác từ chân.** Cùng 12 seed thử nghiệm (6–17), trung bình của các lần chấm từ 8.192 lượt, bước học 0,0015 (mặc định trong code là 0,003).
+
+| | Quay | Khoảng cách | Né vật to | Tìm mồi mất dấu | Săn |
+| --- | --- | --- | --- | --- | --- |
+| ArachNet, nối kiểu nhện | 99,1% | 95,3% | 82,1% | 24,0% | 66,5% |
+| ArachNet, nối ngẫu nhiên toàn não | 99,7% | 93,6% | 81,3% | 18,7% | 67,9% |
+
+Trung bình năm bài, nối kiểu nhện hơn 1,2 điểm (khoảng tin cậy 95%: -0,9 đến 3,4), chưa phân biệt được. Bài tìm mồi hơn 5,3 điểm (-2,9 đến 15,3). Xoay cùng một góc cho mọi con mồi đã được tối đa khoảng 29%.
+
+Khi chỉ học bài quay và bài tìm mồi, nối kiểu nhện đạt 42,1%, nối ngẫu nhiên 18,0% (hơn 24,0 điểm, 17,0 đến 31,5, cả 12 seed) và GRU 34,0%. Bước học của nối kiểu nhện và GRU được chọn trên seed 6–11. Khi tắt cảm giác từ chân, nối kiểu nhện đạt 0% (mới thử 1 seed).
 
 ### Bài quay và bài gần/xa
 
