@@ -322,6 +322,10 @@ class LostPreyArena(Arena):
             left, right = (command == COMMANDS.index(n) for n in ("turn_left", "turn_right"))
             away = np.abs(self._bearing_before) > self._FACING_RAD
             toward = np.where(self._bearing_before > 0, left, right)
+            # AWAY: what a turn that takes the prey further from straight ahead costs. Without it,
+            # turning back and forth beside the prey earns half of full marks forever.
+            back = (left | right) & ~toward
+            toward = toward - float(os.environ.get("AWAY", 0)) * back
             return np.where(away, toward, command == COMMANDS.index("stop")).astype(float)
         return self.succeeding.astype(float)
 

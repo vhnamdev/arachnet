@@ -58,6 +58,8 @@ _TRACE_DECISIONS = 24
 _REACH = os.environ.get("REACH", "")
 # Draft switch: how much of its change a compass column shares with each neighboring column.
 _NEAR = float(os.environ.get("NEAR", 0))
+# Draft switch: how far a drawer pulls its strengths back after each batch of runs.
+_DRAWER = float(os.environ.get("DRAWER", 0))
 
 
 class TraceRL:
@@ -88,6 +90,7 @@ class TraceRL:
         # A brain that settles remembers how each lesson usually goes. It calms down in the
         # lessons that go well and stays alert in the others.
         self.settles, self.lessons = settles, {}
+        self.drawers, self.matters = {}, {}
         self.target, self.source = brain.synapses.index
         features = value_features(brain, brain.rest()).shape[-1]
         self.value = torch.zeros(features)
@@ -228,7 +231,29 @@ class TraceRL:
             run["kinds"].append(torch.as_tensor(arena.kinds, dtype=torch.float32))
         self._judge_results(total / decisions)
         self.lessons[type(arena)] = self.alertness, self.usual_reward
+        if _DRAWER:
+            self._use_drawers(type(arena))
         return total
+
+    def _use_drawers(self, lesson) -> None:
+        """Keep the strengths of each lesson's best time and pull what matters back to them.
+
+        Lessons are only told apart while learning: a brain that acts needs no lesson name.
+        """
+        parts = self.brain.synapses.strength, self.brain.neurons.bias
+        matters = self.matters.pop("now")
+        old = self.matters.get(lesson, matters)
+        self.matters[lesson] = [0.8 * a + 0.2 * b for a, b in zip(old, matters)]
+        best = self.drawers.get(lesson, (0.0,))[0]
+        if self.usual_reward > best:
+            self.drawers[lesson] = (self.usual_reward, [p.clone() for p in parts], self.matters[lesson])
+        for i, part in enumerate(parts):
+            pull = total = torch.zeros_like(part)
+            for best, kept, need in self.drawers.values():
+                # A lesson that never went well has nothing to protect.
+                hold = min(1.0, best / _PERFECT_REWARD) * need[i] / (need[i] + need[i].mean() + 1e-20)
+                pull, total = pull + hold * (kept[i] - part), total + hold
+            part += _DRAWER * pull / total.clamp(min=1)
 
     def _judge_results(self, reward: float) -> None:
         """Compare the finished runs with what runs usually give."""
@@ -291,6 +316,9 @@ class TraceRL:
         facing = torch.where(synapses.sign == 0, 1.0, synapses.sign * synapses.strength.sign())
         synapses.strength.grad = -scale * change[self.target, self.source] * facing
         neurons.bias.grad = -scale * bias_change
+        if _DRAWER:
+            seen = self.matters.get("now", (0.0, 0.0))
+            self.matters["now"] = [a + p.grad.square() for a, p in zip(seen, (synapses.strength, neurons.bias))]
         self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
         before = synapses.strength.clone(), neurons.bias.clone()
         self.optimizer.step()
