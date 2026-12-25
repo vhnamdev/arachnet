@@ -25,6 +25,8 @@ sends no message back in time. Real brains are not known to replay their recent 
 backwards, or to send messages back along the same strengths; both are assumed.
 """
 
+import os
+
 import torch
 from torch.distributions import Categorical
 
@@ -51,6 +53,8 @@ _FULL_REGION_ERROR = 0.8
 _USUAL_RATE = 0.3
 # Traces older than this many decisions have faded to about 2% and are dropped.
 _TRACE_DECISIONS = 24
+# Draft switch: "" (two decisions), "skip" (jump to the moment that mattered), "long" (whole run).
+_REACH = os.environ.get("REACH", "")
 
 
 class TraceRL:
@@ -120,6 +124,7 @@ class TraceRL:
             sources.append(torch.cat((before, before.flip(1)), -1))
             sent = push @ matrix
             told = sent[..., :half] + sent[..., half:].flip(1)
+        self.leftover = carried, told
         return torch.stack(pushes), torch.stack(sources), influence
 
     def blame(self, influence: torch.Tensor, credit: torch.Tensor) -> torch.Tensor:
@@ -155,6 +160,8 @@ class TraceRL:
         observation = arena.reset()
         potential = brain.rest(arena.copies)
         slopes, rates = [], [neurons.rate(potential)]
+        self.far = {k: [] for k in ("left", "source", "eyes", "slopes", "rates", "chosen")}
+        self.far["rates"].append(rates[0])
         if self.settles:
             self.alertness, self.usual_reward = self.lessons.get(type(arena), (1.0, 0.0))
         run = {name: [] for name in (
@@ -174,7 +181,15 @@ class TraceRL:
                 potential = neurons(potential, current)
                 rates.append(neurons.rate(potential))
                 slopes.append(_slope(potential, rates[-1]))
-            slopes, rates = slopes[-self.message_steps:], rates[-self.message_steps - 1:]
+            if _REACH == "long":
+                self.far["slopes"] += slopes[-BRAIN_STEPS:]
+                self.far["rates"] += rates[-BRAIN_STEPS:]
+            if _REACH == "skip":
+                before = torch.stack(rates[-BRAIN_STEPS - 1:-1]).mean(0)
+                self.far["source"].append(torch.cat((before, before.flip(1)), -1))
+                self.far["eyes"].append(torch.cat((motion, detail), -1).flatten(1))
+                early = slopes[-self.message_steps - 1] if len(slopes) > self.message_steps else None
+            slopes, rates = slopes[-self.message_steps - 1:], rates[-self.message_steps - 2:]
             mean_rate = torch.stack(rates[-BRAIN_STEPS:]).mean(0)
             run["features"].append(value_features(brain, mean_rate))
             if decision == decisions or decision - learned == learn_every:
@@ -191,6 +206,11 @@ class TraceRL:
             run["pushes"].append(pushes)
             run["sources"].append(sources)
             run["influence"].append(influence)
+            self.far["chosen"].append(chosen)
+            if _REACH == "skip":
+                carried, told = self.leftover
+                self.far["left"].append(
+                    torch.zeros_like(carried) if early is None else carried + told * early)
             if decision >= _TRACE_DECISIONS:
                 run["pushes"][decision - _TRACE_DECISIONS] = None
                 run["sources"][decision - _TRACE_DECISIONS] = None
@@ -247,6 +267,11 @@ class TraceRL:
             sources = run["sources"][decision].reshape(-1, 2 * half)
             change = change + weighted.reshape(-1, half).T @ sources
             bias_change = bias_change + weighted.sum((0, 1, 2))
+        if _REACH == "skip":
+            more, more_bias = self._skip(credit)
+            change, bias_change = change + more, bias_change + more_bias
+        elif _REACH == "long":
+            change, bias_change = self._whole_run(credit)
         value_change = torch.einsum("tb,tbf->f", credit, features[:-1])
         size = self._blame_by_kind(run, features, start) if self.judge_neurons else None
 
@@ -264,6 +289,58 @@ class TraceRL:
             neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
         self.value.grad = -scale * value_change
         self.value_optimizer.step()
+
+    def _skip(self, credit: torch.Tensor):
+        """Carry what the short message could not deliver straight back in time.
+
+        Each neuron's own remaining message jumps in full to the moment its copy last saw a
+        large change, and the decisions in between share half as much.
+        """
+        half, count = self.brain.half_size, len(credit)
+        reach = self.message_steps // BRAIN_STEPS
+        left = torch.stack(self.far["left"][:count]) * credit[..., None, None]
+        eyes = torch.stack(self.far["eyes"][:count])
+        jump = torch.zeros(count, eyes.shape[1])
+        jump[1:] = (eyes[1:] - eyes[:-1]).norm(dim=-1)
+        weight = torch.zeros(count, count, eyes.shape[1])
+        copies = torch.arange(eyes.shape[1])
+        for late in range(reach, count):
+            seen = late - reach + 1  # decisions the short message did not reach
+            big = jump[:seen] >= 0.5 * jump[:seen].amax(0).clamp(min=1e-6)
+            order = torch.arange(seen)[:, None]
+            moment = torch.where(big, order, -1).amax(0)
+            # The last decision before the change is what there was to remember.
+            moment = torch.where(moment < 1, 0, moment - 1)
+            weight[late, :seen] = torch.where(order > moment, 0.5 / (seen - 1 - moment).clamp(min=1), 0.0)
+            weight[late, moment, copies] = 1.0
+        push = torch.einsum("lkb,lbsn->kbsn", weight, left)
+        push = push * self.brain.neurons.step_fraction * BRAIN_STEPS
+        sources = torch.stack(self.far["source"][:count])
+        return push.reshape(-1, half).T @ sources.reshape(-1, 2 * half), push.sum((0, 1, 2))
+
+    def _whole_run(self, credit: torch.Tensor):
+        """Walk back once through the run so far, picking up every command's message."""
+        half, leak = self.brain.half_size, self.brain.neurons.step_fraction
+        matrix = self.brain.synapses.matrix()
+        matrix = matrix.to_dense() if matrix.is_sparse else matrix
+        slopes, rates = self.far["slopes"], self.far["rates"]
+        told = carried = torch.zeros_like(rates[0])
+        pushes, sources = [], []
+        for decision in reversed(range(len(credit))):
+            start = torch.zeros_like(rates[0])
+            start[..., self.readout.region] = torch.einsum(
+                "bc,csn->bsn", self.far["chosen"][decision] * credit[decision][:, None],
+                self.readout.weights) / BRAIN_STEPS
+            for step in reversed(range(decision * BRAIN_STEPS, (decision + 1) * BRAIN_STEPS)):
+                carried = carried + (told + start) * slopes[step]
+                push = leak * carried
+                carried = carried - push
+                pushes.append(push)
+                sources.append(torch.cat((rates[step], rates[step].flip(1)), -1))
+                sent = push @ matrix
+                told = sent[..., :half] + sent[..., half:].flip(1)
+        pushes, sources = torch.stack(pushes), torch.stack(sources)
+        return pushes.reshape(-1, half).T @ sources.reshape(-1, 2 * half), pushes.sum((0, 1, 2))
 
     def _blame_by_kind(self, run, features: torch.Tensor, start: int) -> torch.Tensor:
         """Judge the neurons by every kind of reward, then update what is usual for each."""
