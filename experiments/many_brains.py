@@ -28,7 +28,8 @@ def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches
     nets = [make_brain(c, s) for c, s in zip(drawn, seeds)]
     encoder = make_encoder(nets[0])
     brains, late = ManyBrains(nets, encoder, device), LateEncoder(encoder)
-    learner, everyone = ManyTraceRL(brains, lr=lr), range(len(seeds))
+    learner, everyone = ManyTraceRL(
+        brains, lr=lr, curiosity=float(os.environ.get("CUR", 0.03))), range(len(seeds))
     arenas = [[PRACTICE.get(n, LESSONS[n])(COPIES, late, s) for n in names] for s in seeds]
     marks = [{} for _ in seeds]
     draw = [np.random.default_rng(s) for s in seeds]

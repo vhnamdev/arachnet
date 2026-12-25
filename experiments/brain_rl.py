@@ -29,7 +29,7 @@ from training.steady import SteadyCopy
 from training.trace_rl import TraceRL
 
 
-COPIES = 64
+COPIES = int(os.environ.get("COPIES", 64))
 CHECKPOINTS = 4
 SCENES = 1000
 

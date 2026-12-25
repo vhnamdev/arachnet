@@ -329,13 +329,17 @@ class LostPreyArena(Arena):
         self.position = self.distance[:, None] * _unit(bearing)
         return self.observe()
 
+    @property
+    def _shown(self) -> np.ndarray:
+        return self._age < self._seen_for
+
     def step(self, command: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
         self._age += 1
         self._bearing_before = self.bearing
         return super().step(command)
 
     def observe(self) -> dict[str, np.ndarray]:
-        seen = (self._age < self._seen_for)[:, None, None]
+        seen = self._shown[:, None, None]
         return {name: drive if name == "leg_input" else drive * seen
                 for name, drive in super().observe().items()}
 
@@ -373,7 +377,28 @@ class LostPreyPracticeArena(LostPreyArena):
             self._change_angles(os.environ["ANGLES"])
         later = self._rng.integers(self._SEEN_DECISIONS, self.decisions, self.copies)
         self._seen_for = np.where(self._rng.random(self.copies) < 0.5, later, self._SEEN_DECISIONS)
+        if os.environ.get("BLINK") == "on":
+            self._plan_blinks(self._rng)
         return self.observe()
+
+    # Draft BLINK: in the runs where the prey stays longer it hides again and again for up to
+    # 2.4 s and comes back, so the eyes show how far the brain's memory of it has drifted.
+    _HIDDEN, _SHOWN = (3, 13), (1, 4)
+
+    def _plan_blinks(self, rng) -> None:
+        self._visible = np.arange(self.decisions + 1)[:, None] < self._seen_for
+        for copy in np.flatnonzero(self._seen_for > self._SEEN_DECISIONS):
+            start = self._SEEN_DECISIONS
+            while start < self.decisions:
+                hidden = start + rng.integers(*self._HIDDEN)
+                self._visible[start:hidden, copy] = False
+                self._visible[hidden:, copy] = True
+                start = hidden + rng.integers(*self._SHOWN)
+
+    @property
+    def _shown(self) -> np.ndarray:
+        plan = getattr(self, "_visible", None)
+        return super()._shown if plan is None else plan[min(self._age, self.decisions)]
 
     def _change_angles(self, kind: str) -> None:
         """Draft: practice angles at which one fixed turn for every prey pays less.
