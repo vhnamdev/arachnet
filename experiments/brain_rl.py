@@ -6,12 +6,14 @@ network is then scored on arena scenes that no training run has used, both as it
 (`copy` = learning) and as a slow average of its last batches (`copy` = steady).
 """
 
+import os
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import csv
 from itertools import product
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from core.connectivity import build_connectivity
@@ -97,11 +99,28 @@ def teach(learner, arenas: list, batches: int, teaching: str):
     because a brain that only practices the newest lesson forgets the others.
     """
     *earlier, newest = arenas
+    weak_first = os.environ.get("WEAK") == "on" and teaching == "mixed" and earlier
+    if weak_first and not hasattr(learner, "marks"):
+        learner.marks, learner.drawing = {}, np.random.default_rng(newest.practice_seed)
+    # Once every lesson has been introduced, the newest one has no fixed place either.
+    everything = len(arenas) == len(LESSONS)
+
+    def weakest():
+        # Practice what goes badly more often; what is mastered keeps a small share.
+        pool = arenas if everything else earlier
+        need = np.array([max(0.1, 1 - learner.marks.get(type(a), 0.0)) for a in pool])
+        return pool[learner.drawing.choice(len(pool), p=need / need.sum())]
+
+    def practice(arena):
+        learner.update(arena, arena.decisions)
+        if weak_first:
+            mark = float(np.mean(arena.succeeding))
+            learner.marks[type(arena)] = 0.8 * learner.marks.get(type(arena), mark) + 0.2 * mark
+
     for batch in range(batches):
-        learner.update(newest, newest.decisions)
+        practice(weakest() if weak_first and everything else newest)
         if teaching == "mixed" and earlier:
-            old = earlier[batch % len(earlier)]
-            learner.update(old, old.decisions)
+            practice(weakest() if weak_first else earlier[batch % len(earlier)])
         yield batch + 1
 
 
@@ -118,6 +137,8 @@ def run(job: tuple[str, str, str, int, int, str, int, int]) -> list[dict]:
     learner = METHODS[method](brain)
     names = list(LESSONS)[:list(LESSONS).index(lesson) + 1]
     arenas = [PRACTICE.get(name, LESSONS[name])(COPIES, encoder, seed) for name in names]
+    for arena in arenas:
+        arena.practice_seed = seed
     # The same brain and learner go through all earlier lessons first.
     for count in range(1, len(names)):
         for _ in teach(learner, arenas[:count], earlier_batches, teaching):
