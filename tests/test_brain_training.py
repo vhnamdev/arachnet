@@ -311,3 +311,19 @@ def test_the_gru_acts_step_by_step_as_it_is_replayed(brain):
         logits, state = act([drive[:, step] for drive in drives], state)
         steps.append(logits)
     torch.testing.assert_close(torch.stack(steps, 1), whole)
+
+
+def test_eprop_is_our_message_without_any_link_between_neurons():
+    from experiments.brain_rl import EProp
+
+    brain = make_brain(build_connectivity(512), 1)
+    ours, control = TraceRL(brain), EProp(brain)
+    control.feedback = torch.zeros_like(control.feedback)
+    control.feedback[..., ours.readout.region] = ours.readout.weights
+    steps = ours.message_steps + 1
+    slopes = [torch.rand(3, 2, brain.half_size) for _ in range(steps)]
+    rates = [torch.rand(3, 2, brain.half_size) for _ in range(steps + 1)]
+    chosen, silent = torch.randn(3, 5), torch.zeros(brain.half_size, 2 * brain.half_size)
+    for mine, other in zip(ours.message(chosen, slopes, rates, silent),
+                           control.message(chosen, slopes, rates, silent)):
+        torch.testing.assert_close(mine, other)

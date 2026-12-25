@@ -23,7 +23,7 @@ from training.arena import (
     AvoidArena, DistanceArena, HuntArena, HuntPracticeArena, LostPreyArena,
     LostPreyPracticeArena, TurnArena)
 from training.gru import PPOGRU, gru_act
-from training.policy import brain_act, evaluate, make_brain, make_encoder
+from training.policy import BRAIN_STEPS, brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
 from training.steady import SteadyCopy
 from training.trace_rl import TraceRL
@@ -56,8 +56,26 @@ class EProp(TraceRL):
                          adapt_alertness=False, settles=False)
         self.feedback = torch.randn(len(COMMANDS), 2, brain.half_size) / len(COMMANDS) ** 0.5
 
-    def message(self, chosen, slope, matrix):
-        return torch.einsum("bc,csn->bsn", chosen, self.feedback)
+    def message(self, chosen, slopes, rates, matrix):
+        """Return the same parts as `TraceRL.message`, but without any message between neurons.
+
+        Each neuron hears its feedback while the command is read out, and only its own fading
+        potential connects that to its earlier inputs, which is the eligibility trace.
+        """
+        leak = self.brain.neurons.step_fraction
+        heard = torch.einsum("bc,csn->bsn", chosen, self.feedback) / BRAIN_STEPS
+        carried, influence, pushes, sources = 0.0, 0.0, [], []
+        steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
+        for back, (slope, before, after) in enumerate(reversed(steps)):
+            if back < BRAIN_STEPS:
+                carried = carried + heard * slope
+                influence = influence + heard * after
+            push = leak * carried
+            carried = carried - push
+            pushes.append(push)
+            sources.append(torch.cat((before, before.flip(1)), -1))
+        self.leftover = carried, torch.zeros_like(carried)
+        return torch.stack(pushes), torch.stack(sources), influence
 
 
 class KeptCopy:
