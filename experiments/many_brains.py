@@ -5,6 +5,7 @@ Usage: python -m experiments.many_brains OUT TAG WIRING LR SEED [SEED ...]
 """
 
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -91,9 +92,10 @@ if __name__ == "__main__":
     out, tag, wiring, lr, *seeds = sys.argv[1:]
     torch.manual_seed(int(seeds[0]))
     torch.set_num_threads(1)
-    names = tuple(__import__("os").environ.get("LES", ",".join(LESSONS)).split(","))
+    names = tuple(os.environ.get("LES", ",".join(LESSONS)).split(","))
     rows, brains, steady, kept = train(
         wiring, [int(s) for s in seeds], lr=float(lr), names=names, weak=len(names) > 2,
+        batches=int(os.environ.get("BATCHES", 192)), checkpoints=int(os.environ.get("BATCHES", 192)) // 32,
         device="cuda" if torch.cuda.is_available() else "cpu",
         report=lambda text: print(text, flush=True))
     out = Path(out)
