@@ -53,7 +53,8 @@ _FULL_REGION_ERROR = 0.8
 _USUAL_RATE = 0.3
 # Traces older than this many decisions have faded to about 2% and are dropped.
 _TRACE_DECISIONS = 24
-# Draft switch: "" (two decisions), "skip" (jump to the moment that mattered), "long" (whole run).
+# Draft switch: "" (two decisions), "skip" (jump to the moment that mattered), "long" (whole run),
+# "far" (two decisions as before, and what is left walks on through the whole run).
 _REACH = os.environ.get("REACH", "")
 
 
@@ -160,7 +161,7 @@ class TraceRL:
         observation = arena.reset()
         potential = brain.rest(arena.copies)
         slopes, rates = [], [neurons.rate(potential)]
-        self.far = {k: [] for k in ("left", "source", "eyes", "slopes", "rates", "chosen")}
+        self.far = {k: [] for k in ("left", "carried", "told", "source", "eyes", "slopes", "rates", "chosen")}
         self.far["rates"].append(rates[0])
         if self.settles:
             self.alertness, self.usual_reward = self.lessons.get(type(arena), (1.0, 0.0))
@@ -181,7 +182,7 @@ class TraceRL:
                 potential = neurons(potential, current)
                 rates.append(neurons.rate(potential))
                 slopes.append(_slope(potential, rates[-1]))
-            if _REACH == "long":
+            if _REACH in ("long", "far"):
                 self.far["slopes"] += slopes[-BRAIN_STEPS:]
                 self.far["rates"] += rates[-BRAIN_STEPS:]
             if _REACH == "skip":
@@ -207,6 +208,9 @@ class TraceRL:
             run["sources"].append(sources)
             run["influence"].append(influence)
             self.far["chosen"].append(chosen)
+            if _REACH == "far":
+                for name, part in zip(("carried", "told"), self.leftover):
+                    self.far[name].append(part)
             if _REACH == "skip":
                 carried, told = self.leftover
                 self.far["left"].append(
@@ -270,6 +274,9 @@ class TraceRL:
         if _REACH == "skip":
             more, more_bias = self._skip(credit)
             change, bias_change = change + more, bias_change + more_bias
+        elif _REACH == "far":
+            more, more_bias = self._walk_on(credit)
+            change, bias_change = change + more, bias_change + more_bias
         elif _REACH == "long":
             change, bias_change = self._whole_run(credit)
         value_change = torch.einsum("tb,tbf->f", credit, features[:-1])
@@ -317,6 +324,34 @@ class TraceRL:
         push = push * self.brain.neurons.step_fraction * BRAIN_STEPS
         sources = torch.stack(self.far["source"][:count])
         return push.reshape(-1, half).T @ sources.reshape(-1, 2 * half), push.sum((0, 1, 2))
+
+    def _walk_on(self, credit: torch.Tensor):
+        """Carry what is left of every short message on through the rest of the run, in one walk.
+
+        Out here a silent neuron is really deaf. The small response that lets silent neurons
+        learn would otherwise multiply the message about a thousandfold over a few seconds.
+        """
+        half, leak = self.brain.half_size, self.brain.neurons.step_fraction
+        matrix = self.brain.synapses.matrix()
+        matrix = matrix.to_dense() if matrix.is_sparse else matrix
+        rates, reach = self.far["rates"], self.message_steps // BRAIN_STEPS
+        told = carried = torch.zeros_like(rates[0])
+        change, bias_change = torch.zeros(half, 2 * half), torch.zeros(half)
+        for decision in reversed(range(len(credit) - reach)):
+            weight = credit[decision + reach][:, None, None]
+            carried = carried + weight * self.far["carried"][decision + reach]
+            told = told + weight * self.far["told"][decision + reach]
+            for step in reversed(range(decision * BRAIN_STEPS, (decision + 1) * BRAIN_STEPS)):
+                after = rates[step + 1]
+                carried = carried + told * torch.where(after > 0, 1 - after.square(), 0.0)
+                push = leak * carried
+                carried = carried - push
+                source = torch.cat((rates[step], rates[step].flip(1)), -1)
+                change = change + push.reshape(-1, half).T @ source.reshape(-1, 2 * half)
+                bias_change = bias_change + push.sum((0, 1))
+                sent = push @ matrix
+                told = sent[..., :half] + sent[..., half:].flip(1)
+        return change, bias_change
 
     def _whole_run(self, credit: torch.Tensor):
         """Walk back once through the run so far, picking up every command's message."""
