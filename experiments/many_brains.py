@@ -24,7 +24,8 @@ def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches
     # "motion_input>arcuate_body" redraws that one route and keeps the rest of the spider.
     route = tuple(wiring.split(">")) if ">" in wiring else None
     drawn = [base if wiring == "spider" else base.shuffled(
-        s, within_regions=route is not None or wiring == "random_inside", only=route) for s in seeds]
+        s, within_regions=route is not None or wiring == "random_inside", only=route,
+        keep="arcuate_body" if wiring == "random_compass" else None) for s in seeds]
     nets = [make_brain(c, s) for c, s in zip(drawn, seeds)]
     encoder = make_encoder(nets[0])
     brains, late = ManyBrains(nets, encoder, device), LateEncoder(encoder)

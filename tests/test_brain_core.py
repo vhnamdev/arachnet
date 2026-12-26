@@ -78,6 +78,16 @@ def test_shuffling_within_regions_keeps_the_map_but_not_the_columns():
     assert np.mean(control.source[onto] != wiring.source[onto]) > 0.8
 
 
+def test_shuffling_can_keep_the_inputs_of_one_region():
+    wiring = build_connectivity()
+    control = wiring.shuffled(3, keep="arcuate_body")
+    region = wiring.regions["arcuate_body"]
+    kept = (wiring.target >= region.start) & (wiring.target < region.stop)
+    np.testing.assert_array_equal(control.source[kept], wiring.source[kept])
+    np.testing.assert_array_equal(control.source[~kept], wiring.shuffled(3).source[~kept])
+    assert np.mean(control.source[~kept] != wiring.source[~kept]) > 0.5
+
+
 @pytest.mark.parametrize("shuffle", [False, True])
 def test_mirrored_input_gives_mirrored_output(shuffle):
     wiring = build_connectivity()
