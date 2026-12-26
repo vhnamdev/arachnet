@@ -20,7 +20,7 @@ from training.policy import make_brain, make_encoder
 
 def train(wiring, seeds, *, lr=1.5e-3, names=tuple(LESSONS), earlier=96, batches=192,
           checkpoints=6, scenes=500, scene_seed=999_001, weak=True, device="cpu", report=print):
-    base = build_connectivity(512)
+    base = build_connectivity(int(os.environ.get("SIZE", 512)))
     # "motion_input>arcuate_body" redraws that one route and keeps the rest of the spider.
     route = tuple(wiring.split(">")) if ">" in wiring else None
     drawn = [base if wiring == "spider" else base.shuffled(
