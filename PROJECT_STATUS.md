@@ -5,7 +5,7 @@ Cập nhật: 26/12/2026
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Não nhận thêm cảm giác từ chân. Học được bài quay, giữ khoảng cách và né vật to, bài săn đạt khoảng 67%, bài tìm mồi đã mất dấu đạt khoảng 99% khi robot quay đúng tốc độ đã tập. Chưa chạy cả vòng trên robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Não nhận thêm cảm giác từ chân. Học được bài quay, giữ khoảng cách và né vật to, bài săn đạt khoảng 68%, bài tìm mồi đã mất dấu đạt khoảng 100%. Chưa chạy cả vòng trên robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,7 +31,22 @@ Cập nhật: 26/12/2026
 
 ## Việc tiếp theo
 
-Giúp não vẫn dừng đúng hướng khi robot quay chậm hơn bình thường, so lại công bằng với nối ngẫu nhiên và các baseline, rồi đo lần cuối trên seed và cảnh mới.
+Tìm xem lệnh "đứng yên" bị mất ở đâu trong não, vì bài né vật to và bài săn đều kẹt ở lúc quyết định dừng. Sau đó đo lần cuối trên seed và cảnh mới.
+
+## Phần đã đóng băng
+
+Chốt ngày 26/12/2026. Thiết kế của các phần này giữ nguyên, não vẫn học bình thường. Muốn đổi thì phải bàn lại trước, và phải đo lại mọi baseline.
+
+| Phần | Lý do | Điều được giữ |
+|---|---|---|
+| **Mắt và cảm giác chân** | Im khi không có tín hiệu nên không báo mồi giả | [Cách mã hóa](interfaces/sensory.py), đầu vào không học ngưỡng riêng |
+| **Thể vòng cung** | Bài tìm mồi đạt khoảng 100% | [Dây nối và độ mạnh của la bàn](core/connectivity.py), không học |
+| **Cách tập quay** | Quay chậm 0,7 lần vẫn tìm đúng mồi 91% | Tốc độ quay thay đổi và mức dừng 7° trong [sân tập](training/arena.py) |
+| **Luật học** | Ổn định giữa các lượt học | [Luật học riêng](training/trace_rl.py) và cách dạy năm bài |
+
+**Còn mở:** nhóm chọn hành động, nhóm ra lệnh đi xuống và số nơ-ron của não.
+
+[Bài kiểm tra](tests/test_frozen_parts.py) báo lỗi khi la bàn, cách mã hóa giác quan, cách tập quay hoặc các hằng số của luật học bị đổi.
 
 ## Lõi bộ não
 
