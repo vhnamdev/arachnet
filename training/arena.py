@@ -308,6 +308,26 @@ class AvoidArena(Arena):
         return np.where(self.threat, make_room, stalk)
 
 
+class AvoidPracticeArena(AvoidArena):
+    """The avoid lesson as it is trained. Draft ROOM=far: half of the threats start at 0.9 to
+    1.3 m. Threats scored in `AvoidArena` start nearer and come closer, so a brain hardly ever
+    practices the moment to stop backing off."""
+
+    _FAR_THREAT_M = (0.9, 1.3)
+
+    def reset(self) -> dict[str, np.ndarray]:
+        seen = super().reset()
+        if os.environ.get("ROOM") != "far":
+            return seen
+        # A generator of its own, so all else in the scenes stays the same.
+        rng = self._room_rng = getattr(self, "_room_rng", None) or np.random.default_rng(
+            self._leg_rng.bit_generator.seed_seq.entropy + [3])
+        far = self.threat & (rng.random(self.copies) < 0.5)
+        distance = np.where(far, rng.uniform(*self._FAR_THREAT_M, self.copies), self.distance)
+        self.position = self.position * (distance / self.distance)[:, None]
+        return self.observe()
+
+
 class LostPreyArena(Arena):
     """Turn to where the prey was last seen, after it has vanished from every sense.
 

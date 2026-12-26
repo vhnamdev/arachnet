@@ -391,3 +391,19 @@ def test_practice_can_ask_for_a_closer_stop_than_scoring(brain, monkeypatch):
             arena._bearing_before = arena.bearing
             np.testing.assert_array_equal(arena._reward(command, arena.distance), paid)
         assert arena.succeeding.tolist() == [True, True, False]
+
+
+def test_practice_can_start_threats_farther_away(brain, monkeypatch):
+    from training.arena import AvoidArena, AvoidPracticeArena
+
+    encoder = make_encoder(brain)
+    scored = AvoidArena(400, encoder, 0)
+    plain = AvoidPracticeArena(400, encoder, 0)
+    monkeypatch.setenv("ROOM", "far")
+    far = AvoidPracticeArena(400, encoder, 0)
+    np.testing.assert_array_equal(plain.threat, far.threat)
+    np.testing.assert_array_equal(plain.position[~far.threat], far.position[~far.threat])
+    np.testing.assert_allclose(plain.bearing, far.bearing)
+    beyond = far.distance > 0.95
+    assert not beyond[~far.threat].any() and 0.35 < beyond[far.threat].mean() < 0.55
+    assert far.distance.max() <= 1.3 and scored.distance.max() <= 0.95
