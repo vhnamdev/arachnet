@@ -323,6 +323,7 @@ class LostPreyArena(Arena):
     _SEEN_DECISIONS = 5
     _BEARING_RAD = (math.radians(45), math.radians(150))
     _FACING_RAD = math.radians(15)
+    _stop_within_rad = _FACING_RAD
 
     def reset(self) -> dict[str, np.ndarray]:
         self._age = 0
@@ -351,7 +352,7 @@ class LostPreyArena(Arena):
         if os.environ.get("DENSE") != "off":
             # Every turn that brings the prey closer to straight ahead is right as well.
             left, right = (command == COMMANDS.index(n) for n in ("turn_left", "turn_right"))
-            away = np.abs(self._bearing_before) > self._FACING_RAD
+            away = np.abs(self._bearing_before) > self._stop_within_rad
             toward = np.where(self._bearing_before > 0, left, right)
             # AWAY: what a turn that takes the prey further from straight ahead costs. Without it,
             # turning back and forth beside the prey earns half of full marks forever.
@@ -377,6 +378,10 @@ class LostPreyPracticeArena(LostPreyArena):
 
     def reset(self) -> dict[str, np.ndarray]:
         super().reset()
+        # Draft AIM: practice pays for turning until the prey is this close to straight ahead.
+        # At 15 degrees a brain has no reason to turn the last bit, and the smallest error of
+        # its compass takes it over the edge. Success is still counted, and scored, at 15.
+        self._stop_within_rad = math.radians(float(os.environ.get("AIM", 15)))
         if os.environ.get("ANGLES"):
             self._change_angles(os.environ["ANGLES"])
         later = self._rng.integers(self._SEEN_DECISIONS, self.decisions, self.copies)

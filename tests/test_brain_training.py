@@ -377,3 +377,17 @@ def test_turning_compass_keeps_pointing_at_the_hidden_prey(monkeypatch):
     old = build_connectivity(512)
     np.testing.assert_array_equal(old.source, wiring.source)
     np.testing.assert_array_equal(old.target, wiring.target)
+
+
+def test_practice_can_ask_for_a_closer_stop_than_scoring(brain, monkeypatch):
+    monkeypatch.setenv("AIM", "7")
+    monkeypatch.setenv("AWAY", "1")
+    stop, left = (np.full(3, COMMANDS.index(name)) for name in ("stop", "turn_left"))
+    for kind, stopping, turning in ((LostPreyPracticeArena, [1, 0, 0], [0, 1, 1]),
+                                    (LostPreyArena, [1, 1, 0], [0, 0, 1])):
+        for command, paid in ((stop, stopping), (left, turning)):
+            arena = kind(3, make_encoder(brain), 0)
+            place(arena, np.radians([4, 12, 40]))
+            arena._bearing_before = arena.bearing
+            np.testing.assert_array_equal(arena._reward(command, arena.distance), paid)
+        assert arena.succeeding.tolist() == [True, True, False]
