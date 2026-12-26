@@ -82,7 +82,7 @@ Trên 20 cảnh MuJoCo ngẫu nhiên (seed **30000–30019**, 395 khung, LiDAR n
 1. **Quay:** đưa vật vào tầm camera và giữ ở đó.
 2. **Khoảng cách:** vật quá gần thì lùi, vừa tầm thì đứng yên, xa thì đi tới.
 3. **Né vật to:** vật rộng thì lùi ra xa, vật nhỏ thì lại gần rồi đứng rình. Vật nhỏ mà quá gần thì lùi, giống bài khoảng cách. Bề rộng và khoảng cách là giả định.
-4. **Tìm mồi đã mất dấu:** mồi lệch 45 đến 150°, hiện ra 1 giây rồi biến mất. Não phải xoay về đúng hướng đó, lệch không quá 15°, rồi dừng. Quay ra xa mồi bị trừ điểm.
+4. **Tìm mồi đã mất dấu:** mồi lệch 45 đến 150°, hiện ra 1 giây rồi biến mất. Não phải xoay về đúng hướng đó, lệch không quá 15°, rồi dừng. Quay ra xa mồi bị trừ điểm. Khi tập, mỗi lượt robot quay nhanh chậm khác nhau (0,65 đến 1,2 lần tốc độ đo được) và chỉ được trả điểm dừng khi lệch dưới 7°. Khi chấm vẫn dùng tốc độ thường và mức 15°.
 5. **Săn:** tiến lại vật nhỏ đang đi 2 đến 5 cm/s, rồi đứng rình trong vòng 60 cm.
 
 Phần thưởng và phạt có sáu loại, giống nhau cho mọi cách học: điểm của bài, chạm vào vật, đổi lệnh, quay đúng phía, để mất vật và đứng không khi vật còn xa.
@@ -119,17 +119,26 @@ Nối kiểu nhện hơn GRU 4,5 điểm ở bài khoảng cách (khoảng tin c
 
 | | Quay | Khoảng cách | Né vật to | Tìm mồi mất dấu | Săn | Trung bình |
 | --- | --- | --- | --- | --- | --- | --- |
-| **ArachNet hiện tại**, giác quan im và la bàn | 99,1% | 96,1% | 88,6% | **99,4%** | 67,5% | **90,1%** |
+| **ArachNet hiện tại**, thêm cách tập quay mới | 99,0% | 96,5% | 90,1% | **100%** | 67,5% | **90,6%** |
+| ArachNet, giác quan im và la bàn | 99,1% | 96,1% | 88,6% | 99,4% | 67,5% | 90,1% |
+| Như dòng trên, nối ngẫu nhiên nhưng giữ la bàn | 98,7% | 93,7% | 87,9% | 99,7% | 66,5% | 89,3% |
 | ArachNet, chỉ giác quan im | 99,0% | 95,5% | 87,6% | 86,1% | 66,6% | 87,0% |
 | ArachNet trước đó, nối kiểu nhện | 99,2% | 96,2% | 88,3% | 67,7% | 67,1% | 83,7% |
 | ArachNet trước đó, nối ngẫu nhiên toàn não | 99,4% | 95,8% | 85,3% | 40,2% | 66,3% | 77,4% |
 | GRU dạy bằng PPO | 97,3% | 91,8% | 81,7% | 70,2% | 64,3% | 81,1% |
 
-So với bản trước, bản hiện tại hơn 6,5 điểm trung bình (khoảng tin cậy 95%: 4,7 đến 8,2) và 31,7 điểm ở bài tìm mồi (23,3 đến 40,0). Bốn bài còn lại không khác rõ. Trong 24 lượt học, lượt thấp nhất ở bài tìm mồi đạt 96%. Tắt cảm giác từ chân lúc chấm thì điểm bài này còn khoảng 12%.
+So với bản trước đó, bản có giác quan im và la bàn hơn 6,5 điểm trung bình (khoảng tin cậy 95%: 4,7 đến 8,2) và 31,7 điểm ở bài tìm mồi (23,3 đến 40,0). Bốn bài còn lại không khác rõ. Trong 24 lượt học, lượt thấp nhất ở bài tìm mồi đạt 96%. Tắt cảm giác từ chân lúc chấm thì điểm bài này còn khoảng 12%.
 
-**Chưa kết luận được về cấu trúc nhện ở bản hiện tại.** Nối ngẫu nhiên phải nhận đúng hai thay đổi này rồi mới so công bằng, đang đo. Giữa hai bản trước đó, nối kiểu nhện hơn nối ngẫu nhiên 6,3 điểm (4,0 đến 8,5). GRU không có la bàn có sẵn, bài báo phải ghi rõ.
+**Phần hơn đến từ la bàn, chưa thấy ở các đường nối khác.** Nối ngẫu nhiên nhưng giữ nguyên la bàn chỉ kém 0,8 điểm (-0,1 đến 1,8), chưa phân biệt được. Riêng bài khoảng cách, nối kiểu nhện hơn 2,4 điểm (0,4 đến 4,3). GRU không có la bàn có sẵn, bài báo phải ghi rõ. GRU và nối ngẫu nhiên trong bảng chưa học theo cách tập quay mới, nên chưa so được với dòng đầu.
 
-**Điểm yếu:** khi robot quay chậm hơn bình thường, não dừng quá sớm. Điểm tìm mồi ở 0,7 / 0,85 / 1,0 / 1,2 lần tốc độ là khoảng 10 / 64 / 99 / 99%, bản trước là 35 / 54 / 66 / 64% (300 cảnh, lượt học đầu).
+**Quay khác tốc độ thường.** Điểm tìm mồi khi robot quay ở tốc độ khác hoặc bị kẹt 1,2 giây, trung bình hai lượt học:
+
+| Tốc độ quay | 0,7 lần | 0,85 lần | 1,0 lần | 1,2 lần | Bị kẹt |
+| --- | --- | --- | --- | --- | --- |
+| Trước khi đổi cách tập | 10,4% | 63,9% | 99,5% | 99,4% | 54,2% |
+| Cách tập mới | 91,1% | 99,9% | 100% | 85,2% | 89,8% |
+
+Trước đây não dừng khi còn lệch khoảng 19°, vì tập xong là được trả điểm ngay từ 15°. Dải tốc độ này nằm trong dải đã tập, còn việc bị kẹt thì não chưa từng tập. **Điểm yếu còn lại** là quay nhanh 1,2 lần, chưa rõ nguyên nhân.
 
 Hai điều trong bài học đã được sửa sau khi thấy kết quả cũ, nên bài báo phải ghi rõ: bài tìm mồi trước đây trả điểm cho việc quay qua quay lại, và bài né vật to từng dạy ngược với bài khoảng cách khi mồi ở quá gần.
 

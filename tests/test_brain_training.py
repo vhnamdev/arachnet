@@ -10,7 +10,7 @@ from core.connectivity import (
 from interfaces.motor import COMMANDS, MotorDecoder
 from training.arena import (
     DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, AvoidArena, DistanceArena,
-    HuntArena, HuntPracticeArena, LostPreyArena, TurnArena,
+    HuntArena, HuntPracticeArena, LostPreyArena, LostPreyPracticeArena, TurnArena,
 )
 from training.policy import (
     BRAIN_STEPS, TEMPERATURE, CommandReadout, as_drive, hold, make_brain, make_encoder, measure,
@@ -414,3 +414,26 @@ def test_learning_leaves_the_senses_and_the_compass_alone(method, shuffle):
     assert not moved[~learns[brain.synapses.index[0]]].any()
     assert moved[learns[brain.synapses.index[0]]].float().mean() > 0.5
     assert (brain.neurons.bias[~learns] == 0).all() and (brain.neurons.bias[learns] != 0).any()
+
+
+def test_practice_turns_at_different_speeds_and_the_legs_feel_it(brain):
+    arena = LostPreyPracticeArena(400, make_encoder(brain), 3)
+    left, felt = np.full(400, COMMANDS.index("turn_left")), []
+    for _ in range(arena.decisions):
+        arena.step(left)
+        felt.append(arena._turned / TURN_RAD_S)
+    pace = np.median(felt, axis=0)  # every step also varies by 10%
+    assert 0.58 < pace.min() < 0.75 and 1.1 < pace.max() < 1.3
+    assert LostPreyArena(5, make_encoder(brain), 3)._pace() == 1.0
+
+
+def test_practice_asks_for_a_closer_stop_than_scoring(brain):
+    stop, left = (np.full(3, COMMANDS.index(name)) for name in ("stop", "turn_left"))
+    for kind, stopping, turning in ((LostPreyPracticeArena, [1, 0, 0], [0, 1, 1]),
+                                    (LostPreyArena, [1, 1, 0], [0, 0, 1])):
+        for command, paid in ((stop, stopping), (left, turning)):
+            arena = kind(3, make_encoder(brain), 0)
+            place(arena, np.radians([4, 12, 40]))
+            arena._bearing_before = arena.bearing
+            np.testing.assert_array_equal(arena._reward(command, arena.distance), paid)
+        assert arena.succeeding.tolist() == [True, True, False]

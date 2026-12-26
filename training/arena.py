@@ -88,7 +88,7 @@ class Arena:
         """Apply one command index per copy and return the next drive and the reward."""
         scale = DECISION_S * (1 + _STEP_ERROR * self._rng.standard_normal(self.copies))
         walk = np.array([0, WALK_M_S, -WALK_M_S, 0, 0])[command] * scale
-        turn = np.array([0, 0, 0, TURN_RAD_S, -TURN_RAD_S])[command] * scale
+        turn = np.array([0, 0, 0, TURN_RAD_S, -TURN_RAD_S])[command] * scale * self._pace()
         before, was_seen, was_left = self.distance, self.in_view, np.sign(self.bearing)
         self.position = self.position + self.velocity * DECISION_S
         self.position[:, 0] -= walk
@@ -102,6 +102,10 @@ class Arena:
         self.kinds = self._judge(command, before, was_seen, was_left)
         self._last = command.copy()
         return self.observe(), self.kinds.sum(1)
+
+    def _pace(self) -> np.ndarray | float:
+        """Return how fast each copy turns, compared with the measured speed."""
+        return 1.0
 
     def _judge(self, command, before, was_seen, was_left) -> np.ndarray:
         """Return each kind of reward and penalty, shaped (copies, kinds)."""
@@ -300,6 +304,8 @@ class LostPreyArena(Arena):
     _SEEN_DECISIONS = 5
     _BEARING_RAD = (math.radians(45), math.radians(150))
     _FACING_RAD = math.radians(15)
+    # Turning is paid until the prey is this close to straight ahead.
+    _STOP_WITHIN_RAD = _FACING_RAD
 
     def reset(self) -> dict[str, np.ndarray]:
         self._age = 0
@@ -324,7 +330,7 @@ class LostPreyArena(Arena):
         # Turning toward the prey is right until it is ahead, and standing still after that.
         # Paid only for facing it, the networks tried stayed near zero.
         left, right = (command == COMMANDS.index(n) for n in ("turn_left", "turn_right"))
-        away = np.abs(self._bearing_before) > self._FACING_RAD
+        away = np.abs(self._bearing_before) > self._STOP_WITHIN_RAD
         toward = np.where(self._bearing_before > 0, left, right)
         # Turning away costs as much, or turning back and forth beside the prey would pay forever.
         toward = toward.astype(float) - ((left | right) & ~toward)
@@ -342,11 +348,30 @@ class LostPreyArena(Arena):
 
 
 class LostPreyPracticeArena(LostPreyArena):
-    """The lost prey as it is trained: in half of the runs it vanishes later, at any moment of
-    the turn, so memories of every length are practiced. Scoring uses `LostPreyArena`."""
+    """The lost prey as it is trained. Scoring uses `LostPreyArena`.
+
+    In half of the runs the prey vanishes later, at any moment of the turn, so memories of
+    every length are practiced. Every run turns at its own speed, which the legs feel, so
+    waiting a fixed time stops at the wrong place. Practice also asks for a closer stop than
+    scoring: paid up to 15 degrees, a brain leaves out the last bit of the turn, and the
+    smallest error of its compass takes it over the edge.
+    """
+
+    _STOP_WITHIN_RAD = math.radians(7)
+    # The fastest turn stays below what the legs can report.
+    _PACES = (0.65, 1.2)
+
+    def __init__(self, copies: int, encoder: SensoryEncoder, seed: int):
+        # Separate, so the scenes stay the same as at one speed.
+        self._pace_rng = np.random.default_rng([seed, 1, 2])
+        super().__init__(copies, encoder, seed)
+
+    def _pace(self) -> np.ndarray:
+        return self._own_pace
 
     def reset(self) -> dict[str, np.ndarray]:
         super().reset()
+        self._own_pace = self._pace_rng.uniform(*self._PACES, self.copies)
         later = self._rng.integers(self._SEEN_DECISIONS, self.decisions, self.copies)
         self._seen_for = np.where(self._rng.random(self.copies) < 0.5, later, self._SEEN_DECISIONS)
         return self.observe()
