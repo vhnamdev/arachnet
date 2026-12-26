@@ -131,9 +131,11 @@ def test_fast_path_works_without_arcuate_body_or_action_choice():
     rates = net(motion, detail, legs)[0][0]
     assert torch.all(rates[..., choice] == 0) and torch.all(rates[..., arcuate] == 0)
     descending = rates[..., net.regions["descending"]].amax((1, 2))
-    # Input, small cells, output neurons, descending: the fourth step.
-    assert torch.all(descending[:3] == 0)
-    assert descending[3] > 0
+    # Input, small cells, output neurons, descending: the fourth step. With the draft route
+    # from the eyes (SHORT) it is the second.
+    first = 1 if os.environ.get("SHORT") == "on" else 3
+    assert torch.all(descending[:first] == 0)
+    assert descending[first] > 0
 
 
 def _column_rates(net, rates):

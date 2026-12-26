@@ -94,6 +94,11 @@ LINKS = (
     Link("action_selection", "action_selection", "assumed", crosses_midline=True),
     Link("action_selection", "descending", "assumed"),
 )
+# Draft SHORT=on: the eyes also speak to the descending neurons directly. A command otherwise
+# comes out four brain steps (0.16 s) or more after the eyes saw its reason. The fruit fly has
+# such a route for fast escapes; none was found described for spiders.
+if os.environ.get("SHORT") == "on":
+    LINKS += tuple(Link(name, "descending", "assumed") for name in EYE_REGIONS)
 
 
 @dataclass(frozen=True)
