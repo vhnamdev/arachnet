@@ -34,6 +34,10 @@ class PPO:
         mean, late = rates.mean(2), rates[:, :, -READ_STEPS:].mean(2)
         return self.readout.logits(late), self.value(value_features(self.brain, mean))[..., 0]
 
+    def prepare(self, motion, detail, legs):
+        """What is replayed while learning; a baseline may add an unlearned reading here."""
+        return motion, detail, legs
+
     def update(self, arena, decisions: int) -> float:
         """Collect one run per arena copy, then improve the brain on it."""
         drives, commands, rewards, state = [], [], [], None
@@ -46,7 +50,7 @@ class PPO:
                 observation, reward = arena.step(command.numpy())
                 commands.append(command)
                 rewards.append(torch.as_tensor(reward, dtype=torch.float32))
-            motion, detail, legs = (torch.stack(parts, 1) for parts in zip(*drives))
+            motion, detail, legs = self.prepare(*(torch.stack(parts, 1) for parts in zip(*drives)))
             command, reward = torch.stack(commands, 1), torch.stack(rewards, 1)
             logits, value = self._run(motion, detail, legs)
             before = Categorical(logits=logits).log_prob(command)

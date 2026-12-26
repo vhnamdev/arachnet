@@ -407,3 +407,21 @@ def test_practice_can_start_threats_farther_away(brain, monkeypatch):
     beyond = far.distance > 0.95
     assert not beyond[~far.threat].any() and 0.35 < beyond[far.threat].mean() < 0.55
     assert far.distance.max() <= 1.3 and scored.distance.max() <= 0.95
+
+
+def test_a_gru_with_the_compass_acts_as_it_is_replayed_and_leaves_the_compass_alone(monkeypatch):
+    for name, value in (("QUIET", "on"), ("COMPASS", "fixed"), ("GRU_COMPASS", "on")):
+        monkeypatch.setenv(name, value)
+    brain = make_brain(build_connectivity(512), 1)
+    learner = PPOGRU(brain)
+    learner.update(TurnArena(4, make_encoder(brain), 0), 6)
+    for inborn, now in zip(brain.parameters(), learner.policy.compass.parameters()):
+        assert torch.equal(inborn, now)
+    drives = [torch.rand(3, 5, 2, brain.input_size(name))
+              for name in ("motion_input", "detail_input", "leg_input")]
+    whole, _ = learner._run(*learner.prepare(*drives))
+    act, state, steps = gru_act(learner.policy), None, []
+    for step in range(5):
+        logits, state = act([drive[:, step] for drive in drives], state)
+        steps.append(logits)
+    torch.testing.assert_close(torch.stack(steps, 1), whole)
