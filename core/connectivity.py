@@ -53,14 +53,14 @@ _COLUMN_INHIBITION = 0.105 * _HOLD
 # target can move the hill within about a second.
 _COLUMN_INPUT = 4.0
 
-# Draft COMPASS=turn (Nam's idea: angle = turning speed x time). The hill of activity lasts, and
+# Draft COMPASS=turn, or fixed to keep learning out of it (see `learning_share`) (Nam's idea: angle = turning speed x time). The hill of activity lasts, and
 # turning moves it around the ring of columns, so it keeps pointing at the place that was seen.
 # In every column two of the six neurons on a side answer to a turn to their own side or away
 # from it, and pass the hill on to the next column, as in the heading circuit of the fruit fly.
 # Nothing like it has been shown in spiders. The numbers were fitted so that the hill follows
 # turns of 0.6 to 1.25 times the measured speed; no reward and no lesson was used for that.
 _TURNING = dict(
-    ee=0.8378, ei=0.2441, ew=0.5396, s=0.6250, sw=0.9687, sh=0.9718, si=0.0395, k=0.7128, kw=0.1698, kj=0.3335, g=1.0778, go=0.6775
+    ee=0.6653, ei=0.2046, ew=0.5675, s=0.4327, sw=1.0414, sh=1.0756, si=0.0383, k=0.5567, kw=0.1379, kj=0.3632, g=1.0509, go=0.6762
 )
 
 
@@ -266,10 +266,22 @@ def _wire_columns(regions, target, source, half, sign, initial) -> None:
         initial[entering] = _COLUMN_INPUT / matching[target[entering]]
         sign[entering] = 1
     compass = os.environ.get("COMPASS", "")
-    if compass == "turn":
+    if compass in ("turn", "fixed"):
         _wire_turning(regions, target, source, half, sign, initial)
     elif compass:
         raise ValueError(f"unknown COMPASS: {compass}")
+
+
+def learning_share(regions: dict[str, slice]) -> np.ndarray:
+    """Return how much each neuron on one side may change its own inputs and bias.
+
+    With COMPASS=fixed the arcuate body is inborn: learning changes only what reads it. The
+    controls with redrawn wiring keep the inputs of the same neurons fixed.
+    """
+    share = np.ones(max(region.stop for region in regions.values()), dtype=np.float32)
+    if os.environ.get("COMPASS") == "fixed":
+        share[regions["arcuate_body"]] = 0.0
+    return share
 
 
 def turning_cells(neurons: int) -> np.ndarray:

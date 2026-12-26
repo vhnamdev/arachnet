@@ -100,3 +100,21 @@ def test_eprop_brains_learn_exactly_like_single_ones(monkeypatch):
     strength = torch.stack([b.synapses.strength.detach() for b in single])
     assert (many.strength - before).abs().max() > 0.01
     torch.testing.assert_close(many.strength, strength, atol=1e-5, rtol=0)
+
+
+def test_inborn_compass_does_not_change(monkeypatch):
+    monkeypatch.setenv("COMPASS", "fixed")
+    base = build_connectivity(512)
+    for wiring in (base, base.shuffled(3)):
+        alone, batched = make_brain(wiring, 3), make_brain(wiring, 3)
+        encoder = make_encoder(alone)
+        many = ManyBrains([batched], encoder)
+        inborn = many.regions["arcuate_body"]
+        ours = (many.target[0] >= inborn.start) & (many.target[0] < inborn.stop)
+        TraceRL(alone).update(TurnArena(16, encoder, 5), TurnArena.decisions)
+        ManyTraceRL(many).update([0], [TurnArena(16, LateEncoder(encoder), 5)])
+        for strength, bias in ((alone.synapses.strength, alone.neurons.bias),
+                               (many.strength[0], many.bias[0])):
+            moved = strength != batched.synapses.strength
+            assert not moved[ours].any() and moved[~ours].float().mean() > 0.5
+            assert (bias[inborn] == 0).all() and (bias != 0).any()

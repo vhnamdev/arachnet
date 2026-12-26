@@ -30,7 +30,7 @@ import os
 import torch
 from torch.distributions import Categorical
 
-from core.connectivity import EYE_REGIONS, INPUT_REGIONS, arcuate_columns
+from core.connectivity import EYE_REGIONS, INPUT_REGIONS, arcuate_columns, learning_share
 from core.network import BrainNetwork
 from interfaces.motor import COMMANDS
 
@@ -91,6 +91,7 @@ class TraceRL:
         # lessons that go well and stays alert in the others.
         self.settles, self.lessons = settles, {}
         self.drawers, self.matters = {}, {}
+        self.may_learn = torch.as_tensor(learning_share(brain.regions))
         self.target, self.source = brain.synapses.index
         features = value_features(brain, brain.rest()).shape[-1]
         self.value = torch.zeros(features)
@@ -309,7 +310,8 @@ class TraceRL:
         if _NEAR:
             change = self._share_with_neighbors(change)
         value_change = torch.einsum("tb,tbf->f", credit, features[:-1])
-        size = self._blame_by_kind(run, features, start) if self.judge_neurons else None
+        size = self._blame_by_kind(run, features, start) if self.judge_neurons else 1.0
+        size = size * self.may_learn
 
         scale = 1 / surprise.numel()
         # `weight` may store a magnitude, so turn the change into a change of `strength`.
@@ -322,10 +324,9 @@ class TraceRL:
         self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
         before = synapses.strength.clone(), neurons.bias.clone()
         self.optimizer.step()
-        if size is not None:
-            # Adam evens out constant factors, so blame has to scale the finished step.
-            synapses.strength.copy_(before[0] + size[self.target] * (synapses.strength - before[0]))
-            neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
+        # Adam evens out constant factors, so blame has to scale the finished step.
+        synapses.strength.copy_(before[0] + size[self.target] * (synapses.strength - before[0]))
+        neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
         self.value.grad = -scale * value_change
         self.value_optimizer.step()
 
