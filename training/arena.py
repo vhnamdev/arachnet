@@ -91,7 +91,7 @@ class Arena:
         """Apply one command index per copy and return the next drive and the reward."""
         scale = DECISION_S * (1 + _STEP_ERROR * self._rng.standard_normal(self.copies))
         walk = np.array([0, WALK_M_S, -WALK_M_S, 0, 0])[command] * scale
-        turn = np.array([0, 0, 0, TURN_RAD_S, -TURN_RAD_S])[command] * scale
+        turn = np.array([0, 0, 0, TURN_RAD_S, -TURN_RAD_S])[command] * scale * self._pace()
         before, was_seen, was_left = self.distance, self.in_view, np.sign(self.bearing)
         self.position = self.position + self.velocity * DECISION_S
         self.position[:, 0] -= walk
@@ -105,6 +105,10 @@ class Arena:
         self.kinds = self._judge(command, before, was_seen, was_left)
         self._last = command.copy()
         return self.observe(), self.kinds.sum(1)
+
+    def _pace(self):
+        """How fast each copy turns, compared with the measured speed."""
+        return 1.0
 
     def _judge(self, command, before, was_seen, was_left) -> np.ndarray:
         """Return each kind of reward and penalty, shaped (copies, kinds)."""
@@ -379,7 +383,35 @@ class LostPreyPracticeArena(LostPreyArena):
         self._seen_for = np.where(self._rng.random(self.copies) < 0.5, later, self._SEEN_DECISIONS)
         if os.environ.get("BLINK") == "on":
             self._plan_blinks(self._rng)
+        if os.environ.get("PACE"):
+            self._plan_pace(os.environ["PACE"])
         return self.observe()
+
+    # Draft PACE: a brain that waits a fixed time instead of counting its turn stops wrong.
+    # "speed": every run turns at its own speed. "stall": also, in half of the runs, turning
+    # gets stuck once for 0.6 to 1.6 s. The legs always feel the true turning. The fastest
+    # speed stays below what the legs can report.
+    _PACES, _STALL_STARTS, _STALL_LASTS = (0.65, 1.2), (5, 30), (3, 9)
+
+    def _plan_pace(self, kind: str) -> None:
+        if kind not in ("speed", "stall"):
+            raise ValueError(f"unknown PACE: {kind}")
+        # A generator of its own, so all else in the scenes stays the same.
+        rng = self._pace_rng = getattr(self, "_pace_rng", None) or np.random.default_rng(
+            self._leg_rng.bit_generator.seed_seq.entropy + [2])
+        self._own_pace = rng.uniform(*self._PACES, self.copies)
+        self._stall = np.zeros((2, self.copies))
+        if kind == "stall":
+            start = rng.integers(*self._STALL_STARTS, self.copies)
+            lasts = rng.integers(*self._STALL_LASTS, self.copies)
+            self._stall = np.stack((start, start + lasts * (rng.random(self.copies) < 0.5)))
+
+    def _pace(self):
+        if not hasattr(self, "_own_pace"):
+            return 1.0
+        # `step` has already counted the present decision.
+        stuck = (self._stall[0] < self._age) & (self._age <= self._stall[1])
+        return np.where(stuck, 0.0, self._own_pace)
 
     # Draft BLINK: in the runs where the prey stays longer it hides again and again for up to
     # 2.4 s and comes back, so the eyes show how far the brain's memory of it has drifted.

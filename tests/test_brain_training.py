@@ -8,7 +8,7 @@ from core.connectivity import build_connectivity
 from interfaces.motor import COMMANDS, MotorDecoder
 from training.arena import (
     DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, DistanceArena, HuntArena,
-    HuntPracticeArena, TurnArena,
+    HuntPracticeArena, LostPreyArena, LostPreyPracticeArena, TurnArena,
 )
 from training.policy import (
     BRAIN_STEPS, TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
@@ -327,3 +327,25 @@ def test_eprop_is_our_message_without_any_link_between_neurons():
     for mine, other in zip(ours.message(chosen, slopes, rates, silent),
                            control.message(chosen, slopes, rates, silent)):
         torch.testing.assert_close(mine, other)
+
+
+@pytest.mark.parametrize("kind", ["speed", "stall"])
+def test_practice_turns_at_different_speeds_and_the_legs_feel_it(brain, monkeypatch, kind):
+    plain = LostPreyPracticeArena(400, make_encoder(brain), 3)
+    monkeypatch.setenv("PACE", kind)
+    arena = LostPreyPracticeArena(400, make_encoder(brain), 3)
+    np.testing.assert_array_equal(arena.position, plain.position)
+    left, felt = np.full(400, COMMANDS.index("turn_left")), []
+    for _ in range(arena.decisions):
+        arena.step(left)
+        felt.append(arena._turned / math.radians(23.5))
+    felt = np.array(felt)
+    stuck = felt == 0
+    pace = np.median(felt, axis=0)  # every step also varies by 10%
+    assert 0.58 < pace.min() < 0.75 and 1.1 < pace.max() < 1.3
+    assert stuck.any() == (kind == "stall")
+    if kind == "stall":
+        assert 0.4 < stuck.any(0).mean() < 0.6
+        assert set(stuck.sum(0)) <= {0, 3, 4, 5, 6, 7, 8}
+    scoring = LostPreyArena(5, make_encoder(brain), 3)
+    assert scoring._pace() == 1.0
