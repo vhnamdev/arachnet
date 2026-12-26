@@ -5,6 +5,7 @@ from core.connectivity import build_connectivity
 from training.arena import HuntPracticeArena, LostPreyPracticeArena, TurnArena
 from training.many import LateEncoder, ManyBrains, ManyEProp, ManyTraceRL
 from training.policy import evaluate, make_brain, make_encoder
+from training.ppo import PPO
 from training.trace_rl import TraceRL
 
 
@@ -128,6 +129,8 @@ def test_quiet_senses_never_fire_by_themselves(monkeypatch):
     many = ManyBrains([batched], encoder)
     TraceRL(alone).update(TurnArena(16, encoder, 5), TurnArena.decisions)
     ManyTraceRL(many).update([0], [TurnArena(16, LateEncoder(encoder), 5)])
+    by_ppo = make_brain(wiring, 3)
+    PPO(by_ppo).update(TurnArena(16, encoder, 5), TurnArena.decisions)
     senses = slice(0, many.regions["leg_input"].stop)
-    for bias in (alone.neurons.bias, many.bias[0]):
+    for bias in (alone.neurons.bias, many.bias[0], by_ppo.neurons.bias):
         assert (bias[senses] == 0).all() and (bias[senses.stop:] != 0).any()
