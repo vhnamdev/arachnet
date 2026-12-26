@@ -281,6 +281,11 @@ def learning_share(regions: dict[str, slice]) -> np.ndarray:
     share = np.ones(max(region.stop for region in regions.values()), dtype=np.float32)
     if os.environ.get("COMPASS") == "fixed":
         share[regions["arcuate_body"]] = 0.0
+    if os.environ.get("QUIET") == "on":
+        # Draft: senses stay silent without a stimulus. Learning otherwise gives input neurons a
+        # bias, and they report prey in the dark.
+        for name in INPUT_REGIONS:
+            share[regions[name]] = 0.0
     return share
 
 

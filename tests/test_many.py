@@ -118,3 +118,16 @@ def test_inborn_compass_does_not_change(monkeypatch):
             moved = strength != batched.synapses.strength
             assert not moved[ours].any() and moved[~ours].float().mean() > 0.5
             assert (bias[inborn] == 0).all() and (bias != 0).any()
+
+
+def test_quiet_senses_never_fire_by_themselves(monkeypatch):
+    monkeypatch.setenv("QUIET", "on")
+    wiring = build_connectivity(512)
+    alone, batched = make_brain(wiring, 3), make_brain(wiring, 3)
+    encoder = make_encoder(alone)
+    many = ManyBrains([batched], encoder)
+    TraceRL(alone).update(TurnArena(16, encoder, 5), TurnArena.decisions)
+    ManyTraceRL(many).update([0], [TurnArena(16, LateEncoder(encoder), 5)])
+    senses = slice(0, many.regions["leg_input"].stop)
+    for bias in (alone.neurons.bias, many.bias[0]):
+        assert (bias[senses] == 0).all() and (bias[senses.stop:] != 0).any()
