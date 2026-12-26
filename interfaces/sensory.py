@@ -24,6 +24,9 @@ NEAR_EDGE_M = 0.10
 # Draft switch: where far neurons start to answer. At NEAR_M they only mirror the near ones; at
 # 1 m the eyes tell near, between and far apart.
 FAR_M = float(os.environ.get("FAR", NEAR_M))
+# Draft switch: with MID=1.0 a third of the distance neurons answer only beyond 1 m. Near and
+# far neurons are saturated from 0.9 m on, so without them 0.9 and 1.3 m look the same.
+DISTANT_M = float(os.environ.get("MID", 0))
 
 _VELOCITY_FRAMES = 8
 _MIN_VELOCITY_FRAMES = 4
@@ -150,13 +153,18 @@ class SensoryEncoder:
         self._detail = self._layout("detail_input", detail_neurons)
 
     @staticmethod
-    def _layout(region: str, neurons: int) -> tuple[np.ndarray, np.ndarray, float]:
-        """Return each neuron's channel and preferred bearing, and the tuning width."""
+    def _layout(region: str, neurons: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return each neuron's channel, preferred bearing and tuning width."""
         # Tuning stays as wide as in the base brain when more neurons share the range.
         spacing = INPUT_REACH_RAD[region] / min(neurons // INPUT_CHANNELS, 16)
         channel, preferred = input_tuning(region, neurons)
-        # Every second distance neuron is a far neuron, read from an extra last channel.
-        channel[np.flatnonzero(channel == _DISTANCE)[1::2]] = INPUT_CHANNELS
+        spacing = np.full(neurons, spacing)
+        # Near, far and perhaps distant neurons take turns; the last two read extra channels.
+        measured, groups = np.flatnonzero(channel == _DISTANCE), 3 if DISTANT_M else 2
+        for extra in range(1, groups):
+            channel[measured[extra::groups]] = INPUT_CHANNELS + extra - 1
+        # Neurons of one group stand farther apart when there are three, so they tune wider.
+        spacing[measured] *= groups / 2
         return channel, preferred, spacing
 
     def encode(self, percepts: list[ObjectPercept]) -> dict[str, np.ndarray]:
@@ -180,14 +188,15 @@ class SensoryEncoder:
         """
         near = 1 / (1 + np.exp((np.asarray(distance_m) - NEAR_M) / NEAR_EDGE_M))
         far = 1 / (1 + np.exp((FAR_M - np.asarray(distance_m)) / NEAR_EDGE_M))
+        distant = 1 / (1 + np.exp((DISTANT_M - np.asarray(distance_m)) / NEAR_EDGE_M))
         width = np.nan_to_num(np.clip(width_m / FULL_WIDTH_M, 0.0, 1.0))
         attention = np.where(is_target, 1.0, _OTHER_OBJECT_GAIN) * position_confidence
         motion = np.stack((
             np.clip(speed_m_s / FULL_SPEED_M_S, 0.0, 1.0),
-            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), near, width, far,
+            np.clip(closing_m_s / FULL_CLOSING_M_S, 0.0, 1.0), near, width, far, distant,
         ), axis=-1) * attention[..., None]
         watched = np.logical_and(is_target, in_view)
-        detail = np.stack((certainty, 1.0 - certainty, near, width, far), axis=-1)
+        detail = np.stack((certainty, 1.0 - certainty, near, width, far, distant), axis=-1)
         detail = detail * watched[..., None]
         # The strongest object wins a neuron, so several objects cannot add up to one.
         return {

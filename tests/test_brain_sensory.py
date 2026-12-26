@@ -8,6 +8,7 @@ import torch
 from core.action_rules import ActionRules
 from core.connectivity import ACTIONS
 from core.network import BrainNetwork
+from interfaces import sensory
 from interfaces.sensory import ObjectPercept, SensoryEncoder, VisionPercepts, encode_legs
 from nervous_system.arcuate_body.spatial_projection import BodyCamera
 from nervous_system.optic_neuroplis.motion_detector import CameraView
@@ -50,8 +51,23 @@ def test_near_and_far_objects_drive_different_distance_neurons(region):
     near, far = (_encoder().encode([replace(TARGET, distance_m=d)])[region] for d in (0.3, 1.2))
     quarter = near.shape[-1] // 4
     near, far = (drive[:, 2 * quarter:3 * quarter] for drive in (near, far))
-    assert near[:, ::2].max() > 10 * near[:, 1::2].max()
-    assert far[:, 1::2].max() > 10 * far[:, ::2].max()
+    groups = 3 if sensory.DISTANT_M else 2
+    assert near[:, ::groups].max() > 10 * near[:, 1::groups].max()
+    assert far[:, 1::groups].max() > 10 * far[:, ::groups].max()
+
+
+@pytest.mark.parametrize("region", ("motion_input", "detail_input"))
+def test_distant_neurons_answer_only_beyond_one_meter(monkeypatch, region):
+    monkeypatch.setattr(sensory, "DISTANT_M", 1.0)
+    answers = []
+    for distance in (0.7, 1.3):
+        drive = _encoder().encode([replace(TARGET, distance_m=distance)])[region]
+        quarter = drive.shape[-1] // 4
+        answers.append(drive[:, 2 * quarter:3 * quarter])
+    (less, more) = answers
+    assert more[:, 2::3].max() > 10 * less[:, 2::3].max()
+    # Near and far neurons alone hardly tell these two distances apart.
+    np.testing.assert_allclose(more[:, 1::3], less[:, 1::3], rtol=0.4)
 
 
 def test_no_object_gives_no_drive_and_larger_brains_keep_the_range():
