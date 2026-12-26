@@ -99,6 +99,11 @@ LINKS = (
 # such a route for fast escapes; none was found described for spiders.
 if os.environ.get("SHORT") == "on":
     LINKS += tuple(Link(name, "descending", "assumed") for name in EYE_REGIONS)
+# Draft FEEDBACK=on (Nam's idea): the regions that choose a command also hear which command
+# came out, on both sides, so the next step starts from one common decision. Assumed.
+if os.environ.get("FEEDBACK") == "on":
+    LINKS += tuple(Link("descending", name, "assumed", crosses_midline=True)
+                   for name in ("mushroom_output", "action_selection"))
 
 
 @dataclass(frozen=True)
