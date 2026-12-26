@@ -6,7 +6,7 @@ from torch.distributions import Categorical
 from core.connectivity import learning_share
 from core.network import BrainNetwork
 
-from .policy import CommandReadout, as_drive, brain_act, hold, value_features
+from .policy import READ_STEPS, CommandReadout, as_drive, brain_act, hold, value_features
 
 
 class PPO:
@@ -30,8 +30,9 @@ class PPO:
         rates, _ = self.brain(motion.repeat_interleave(steps, 1),
                               detail.repeat_interleave(steps, 1),
                               legs.repeat_interleave(steps, 1))
-        mean = rates.unflatten(1, (-1, steps)).mean(2)
-        return self.readout.logits(mean), self.value(value_features(self.brain, mean))[..., 0]
+        rates = rates.unflatten(1, (-1, steps))
+        mean, late = rates.mean(2), rates[:, :, -READ_STEPS:].mean(2)
+        return self.readout.logits(late), self.value(value_features(self.brain, mean))[..., 0]
 
     def update(self, arena, decisions: int) -> float:
         """Collect one run per arena copy, then improve the brain on it."""

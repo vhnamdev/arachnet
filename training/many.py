@@ -14,7 +14,7 @@ from interfaces.sensory import (
     FAR_M, NEAR_EDGE_M, NEAR_M)
 
 from .arena import REWARD_KINDS
-from .policy import BRAIN_STEPS, TEMPERATURE, CommandReadout
+from .policy import BRAIN_STEPS, READ_STEPS, TEMPERATURE, CommandReadout
 from .trace_rl import (
     _BORED_CURIOSITY, _FULL_REGION_ERROR, _FULL_SHIFT, _MIN_ALERTNESS, _PERFECT_REWARD,
     _SILENT_SLOPE, _TRACE_DECISIONS, _USUAL_RATE)
@@ -106,11 +106,12 @@ class ManyBrains:
         reward, success = np.zeros(self.count), []
         for _ in range(decisions):
             external, total = self.drive(seen), 0
-            for _ in range(BRAIN_STEPS):
+            for step in range(BRAIN_STEPS):
                 potential = self.step(matrix, bias, potential, rate, external)
                 rate = self.rate(potential)
-                total = total + rate
-            command = self.logits(total / BRAIN_STEPS).argmax(-1).cpu().numpy()
+                if step >= BRAIN_STEPS - READ_STEPS:
+                    total = total + rate
+            command = self.logits(total / READ_STEPS).argmax(-1).cpu().numpy()
             played = [a.step(c) for a, c in zip(arenas, command)]
             seen = [p[0] for p in played]
             reward += [p[1].mean() for p in played]
@@ -157,12 +158,12 @@ class ManyTraceRL:
     def _message(self, chosen, slopes, rates, matrix):
         brains = self.brains
         start = torch.zeros_like(rates[-1])
-        start[..., brains.out] = torch.einsum("gbc,csn->gbsn", chosen, brains.readout) / BRAIN_STEPS
+        start[..., brains.out] = torch.einsum("gbc,csn->gbsn", chosen, brains.readout) / READ_STEPS
         told = carried = influence = torch.zeros_like(start)
         pushes, sources = [], []
         steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
         for back, (slope, before, after) in enumerate(reversed(steps)):
-            heard = told + start if back < BRAIN_STEPS else told
+            heard = told + start if back < READ_STEPS else told
             influence = influence + heard * after
             carried = carried + heard * slope
             push = brains.leak * carried
@@ -206,7 +207,7 @@ class ManyTraceRL:
                 learned = decision
             if decision == decisions:
                 break
-            chances = brains.logits(mean_rate).log_softmax(-1)
+            chances = brains.logits(torch.stack(rates[-READ_STEPS:]).mean(0)).log_softmax(-1)
             command = torch.multinomial(chances.exp().flatten(0, 1), 1, True).view(len(numbers), -1)
             chosen = torch.nn.functional.one_hot(command, chances.shape[-1]) - chances.exp()
             pushes, sources, influence = self._message(chosen, slopes, rates, matrix)
@@ -309,12 +310,12 @@ class ManyEProp(ManyTraceRL):
         super().update(nets, arenas)
 
     def _message(self, chosen, slopes, rates, matrix):
-        heard = torch.einsum("gbc,gcsn->gbsn", chosen, self.feedback[self.playing]) / BRAIN_STEPS
+        heard = torch.einsum("gbc,gcsn->gbsn", chosen, self.feedback[self.playing]) / READ_STEPS
         carried, influence = torch.zeros_like(heard), torch.zeros_like(heard)
         pushes, sources = [], []
         steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
         for back, (slope, before, after) in enumerate(reversed(steps)):
-            if back < BRAIN_STEPS:
+            if back < READ_STEPS:
                 carried = carried + heard * slope
                 influence = influence + heard * after
             push = self.brains.leak * carried

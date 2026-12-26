@@ -35,7 +35,7 @@ from core.network import BrainNetwork
 from interfaces.motor import COMMANDS
 
 from .arena import REWARD_KINDS
-from .policy import BRAIN_STEPS, CommandReadout, as_drive, value_features
+from .policy import BRAIN_STEPS, READ_STEPS, CommandReadout, as_drive, value_features
 
 
 # A shift of this much reward per decision makes the brain fully alert.
@@ -116,13 +116,13 @@ class TraceRL:
         half, leak = self.brain.half_size, self.brain.neurons.step_fraction
         start = torch.zeros_like(rates[-1])
         start[..., self.readout.region] = torch.einsum(
-            "bc,csn->bsn", chosen, self.readout.weights) / BRAIN_STEPS
+            "bc,csn->bsn", chosen, self.readout.weights) / READ_STEPS
         told, carried, influence = (torch.zeros_like(start) for _ in range(3))
         pushes, sources = [], []
         steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
         for back, (slope, before, after) in enumerate(reversed(steps)):
-            # The command reads the average rate over its own decision.
-            heard = told + start if back < BRAIN_STEPS else told
+            # The command reads the average rate over the end of its own decision.
+            heard = told + start if back < READ_STEPS else told
             influence += heard * after
             carried = carried + heard * slope
             push = leak * carried
@@ -206,7 +206,8 @@ class TraceRL:
                 learned = decision
             if decision == decisions:
                 break
-            policy = Categorical(logits=self.readout.logits(mean_rate))
+            policy = Categorical(logits=self.readout.logits(
+                torch.stack(rates[-READ_STEPS:]).mean(0)))
             command = policy.sample()
             chosen = torch.nn.functional.one_hot(command, len(COMMANDS)) - policy.probs
             pushes, sources, influence = self.message(chosen, slopes, rates, dense)

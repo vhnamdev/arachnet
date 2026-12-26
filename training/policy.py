@@ -1,5 +1,7 @@
 """Run a brain in many arenas at once and choose commands from its descending neurons."""
 
+import os
+
 import numpy as np
 import torch
 
@@ -11,7 +13,11 @@ from interfaces.sensory import SensoryEncoder
 from .arena import DECISION_S
 
 
-BRAIN_STEPS = 5
+BRAIN_STEPS = int(os.environ.get("STEPS", 5))  # draft switch: 10 is a step of 20 ms
+# Draft READ: how many brain steps at the end of a decision the command is read from. A reading
+# needs four steps to reach the descending neurons, so an average over all five answers mostly
+# to the reading before.
+READ_STEPS = int(os.environ.get("READ", BRAIN_STEPS))
 # A lower value explores less. Scores are differences between rates of 0 to 1.
 TEMPERATURE = 0.10
 
@@ -66,7 +72,7 @@ def brain_act(brain: BrainNetwork):
 
     def act(drive, state):
         rates, state = brain(*map(hold, drive), state)
-        return readout.logits(rates.mean(1)), state
+        return readout.logits(rates[:, -READ_STEPS:].mean(1)), state
 
     return act
 

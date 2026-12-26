@@ -11,7 +11,7 @@ from training.arena import (
     HuntPracticeArena, LostPreyArena, LostPreyPracticeArena, TurnArena,
 )
 from training.policy import (
-    BRAIN_STEPS, TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
+    READ_STEPS, TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
 )
 from training.gru import PPOGRU, gru_act
 from training.ppo import PPO
@@ -82,7 +82,7 @@ def test_the_message_is_the_exact_gradient_through_time_when_silence_is_deaf(bra
         potential = brain.neurons(potential, both @ matrix.T + external)
         rates.append(brain.neurons.rate(potential))
         slopes.append(_slope(potential, rates[-1]).detach())
-    mean_rate = torch.stack(rates[-BRAIN_STEPS:]).mean(0)
+    mean_rate = torch.stack(rates[-READ_STEPS:]).mean(0)
     drives = learner.readout.logits(mean_rate) * TEMPERATURE
     (drives * chosen).sum().backward()
 

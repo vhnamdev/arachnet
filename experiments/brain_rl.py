@@ -23,7 +23,7 @@ from training.arena import (
     AvoidArena, AvoidPracticeArena, DistanceArena, HuntArena, HuntPracticeArena, LostPreyArena,
     LostPreyPracticeArena, TurnArena)
 from training.gru import PPOGRU, gru_act
-from training.policy import BRAIN_STEPS, brain_act, evaluate, make_brain, make_encoder
+from training.policy import READ_STEPS, brain_act, evaluate, make_brain, make_encoder
 from training.ppo import PPO
 from training.steady import SteadyCopy
 from training.trace_rl import TraceRL
@@ -63,11 +63,11 @@ class EProp(TraceRL):
         potential connects that to its earlier inputs, which is the eligibility trace.
         """
         leak = self.brain.neurons.step_fraction
-        heard = torch.einsum("bc,csn->bsn", chosen, self.feedback) / BRAIN_STEPS
+        heard = torch.einsum("bc,csn->bsn", chosen, self.feedback) / READ_STEPS
         carried, influence, pushes, sources = 0.0, 0.0, [], []
         steps = list(zip(slopes, rates[:-1], rates[1:]))[-self.message_steps:]
         for back, (slope, before, after) in enumerate(reversed(steps)):
-            if back < BRAIN_STEPS:
+            if back < READ_STEPS:
                 carried = carried + heard * slope
                 influence = influence + heard * after
             push = leak * carried
