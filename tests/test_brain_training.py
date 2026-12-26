@@ -4,14 +4,17 @@ import numpy as np
 import pytest
 import torch
 
-from core.connectivity import INPUT_REGIONS, build_connectivity
+from core.connectivity import (
+    INPUT_REGIONS, arcuate_columns, build_connectivity, learning_share, turning_cells,
+)
 from interfaces.motor import COMMANDS, MotorDecoder
 from training.arena import (
     DECISION_S, HALF_VIEW_RAD, NEAR_M, REWARD_KINDS, TURN_RAD_S, AvoidArena, DistanceArena,
     HuntArena, HuntPracticeArena, LostPreyArena, TurnArena,
 )
 from training.policy import (
-    BRAIN_STEPS, TEMPERATURE, CommandReadout, make_brain, make_encoder, measure, value_features,
+    BRAIN_STEPS, TEMPERATURE, CommandReadout, as_drive, hold, make_brain, make_encoder, measure,
+    value_features,
 )
 from training.gru import PPOGRU, gru_act
 from training.ppo import PPO
@@ -379,3 +382,35 @@ def test_steps_shrink_and_weak_lessons_come_up_more_often():
     for lesson, success in enumerate((1.0, 0.0)):
         weakest.note(lesson, type("Played", (), {"succeeding": np.full(4, success)}))
     assert np.mean([weakest.pick([0, 1]) for _ in range(500)]) > 0.85
+
+
+def test_the_compass_keeps_pointing_at_hidden_prey(brain):
+    region = brain.regions["arcuate_body"]
+    holds = torch.tensor(turning_cells(region.stop - region.start) == 0)
+    bearing = (torch.tensor(arcuate_columns(len(holds))) + 0.5) * math.tau / 16
+    bearing = torch.stack((bearing, -bearing))[:, holds]
+    arena, state = LostPreyArena(200, make_encoder(brain), 5), None
+    seen = arena.observe()
+    for _ in range(arena.decisions):
+        with torch.no_grad():
+            rates, state = brain(*map(hold, as_drive(seen)), state)
+        hill = rates[:, -1][..., region][..., holds]
+        pointed = torch.atan2(
+            (hill * bearing.sin()).sum((1, 2)), (hill * bearing.cos()).sum((1, 2)))
+        off = (pointed.numpy() - arena.bearing + math.pi) % math.tau - math.pi
+        seen, _ = arena.step(arena.rule())
+    assert np.mean(np.abs(off) < math.radians(15)) > 0.95
+
+
+@pytest.mark.parametrize("method", [TraceRL, PPO])
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_learning_leaves_the_senses_and_the_compass_alone(method, shuffle):
+    wiring = build_connectivity()
+    brain = make_brain(wiring.shuffled(1) if shuffle else wiring, 0)
+    before = brain.synapses.strength.detach().clone()
+    method(brain).update(TurnArena(8, make_encoder(brain), 0), 10)
+    learns = torch.as_tensor(learning_share(brain.regions)) > 0
+    moved = brain.synapses.strength != before
+    assert not moved[~learns[brain.synapses.index[0]]].any()
+    assert moved[learns[brain.synapses.index[0]]].float().mean() > 0.5
+    assert (brain.neurons.bias[~learns] == 0).all() and (brain.neurons.bias[learns] != 0).any()

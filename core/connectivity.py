@@ -40,13 +40,19 @@ INPUT_REGIONS = (*EYE_REGIONS, "leg_input")
 INPUT_REACH_RAD = {"motion_input": math.pi, "detail_input": math.radians(38)}
 INPUT_CHANNELS = 4
 
-# Starting strengths between arcuate columns by the angle between their bearings: a
-# narrow excitatory hill on constant inhibition, as in models of the fly heading circuit.
-# No measurement of this kind was found for spiders. The hill is too weak to sustain itself:
-# it fades within a second after the input ends, so the brain can turn around quickly.
-_COLUMN_EXCITATION = 0.3125
-_COLUMN_WIDTH_RAD = math.radians(28)
-_COLUMN_INHIBITION = 0.105
+# Strengths of the arcuate body, an inborn compass that learning leaves alone (see
+# `learning_share`). A hill of activity over the columns points at the target and lasts after it
+# is hidden. In every column two of the six neurons on a side answer to turning, felt through
+# the legs, toward their side or away from it, and push the hill to the next column, as in the
+# heading circuit of the fruit fly. Nothing like it has been shown in spiders: it is assumed.
+# The numbers were fitted once so that the hill follows the turning of the body
+# (experiments/compass/compass_fit.py). No reward and no lesson was used for that.
+_HOLD_EXCITATION, _HOLD_WIDTH_RAD, _HOLD_INHIBITION = 0.6653, 0.5675, 0.2046
+_PUSH_EXCITATION, _PUSH_WIDTH_RAD, _PUSH_INHIBITION = 0.4327, 1.0414, 0.0383
+_PUSH_SHIFT_RAD = 1.0756
+_COPY_EXCITATION, _COPY_WIDTH_RAD, _COPY_INHIBITION = 0.5567, 0.1379, 0.3632
+_TURN_EXCITATION, _TURN_INHIBITION = 1.0509, 0.6762
+_ALMOST_NONE = 1e-3
 # Drive into a column when all its inputs are fully active. Strong enough that a new
 # target can move the hill within about a second.
 _COLUMN_INPUT = 4.0
@@ -107,14 +113,16 @@ class Connectivity:
         return 2 * self.half_size
 
     def shuffled(
-        self, seed: int, *, within_regions: bool = False, only: tuple[str, str] | None = None
+        self, seed: int, *, within_regions: bool = False, only: tuple[str, str] | None = None,
+        keep: str | None = None,
     ) -> "Connectivity":
         """Draw new sources at random, keeping everything else about each input.
 
         Sources come from the whole brain, or with `within_regions` from the region and
         sides that fed the neuron before. The second keeps the map of regions but loses
         the wiring inside them, such as the arcuate columns. With `only`, a pair of source and
-        target region, that one route is redrawn and every other connection stays.
+        target region, that one route is redrawn and every other connection stays. With `keep`,
+        all inputs of that region stay, such as those of the inborn compass.
         """
         rng, half = np.random.default_rng(seed), self.half_size
         source = np.empty_like(self.source)
@@ -142,6 +150,10 @@ class Connectivity:
             if not route.any():
                 raise ValueError(f"No such route: {only}")
             source = np.where(route, source, self.source)
+        if keep is not None:
+            region = self.regions[keep]
+            kept = (self.target >= region.start) & (self.target < region.stop)
+            source = np.where(kept, self.source, source)
         return replace(self, source=source)
 
 
@@ -227,31 +239,86 @@ def _inputs_to_column(regions, source: str, target: int) -> np.ndarray:
     return inputs.start + np.flatnonzero((bearing / sector).astype(int) == column)
 
 
+def turning_cells(neurons: int) -> np.ndarray:
+    """Return what each arcuate neuron on one side does.
+
+    0 holds the direction, 1 answers to a turn toward its own side and -1 to a turn away from it.
+    Only the second layer has turning neurons.
+    """
+    per_side = ARCUATE_COLUMNS // 2
+    per_place = neurons // (ARCUATE_LAYERS * per_side)
+    number, place = np.arange(neurons) % per_place, np.arange(neurons) // per_place
+    third = per_place // 3
+    kind = np.where(number < third, 1, np.where(number < 2 * third, -1, 0))
+    return np.where(place < per_side, 0, kind)
+
+
+def learning_share(regions: dict[str, slice]) -> np.ndarray:
+    """Return 0 for each neuron on one side whose inputs and bias are inborn, and 1 for the rest.
+
+    Learning may change what reads the compass, not the compass. The senses keep a bias of zero:
+    with one they fire without a stimulus and report prey in the dark. Controls with redrawn
+    wiring follow the same rule for the same neurons.
+    """
+    share = np.ones(max(region.stop for region in regions.values()), dtype=np.float32)
+    for name in (*INPUT_REGIONS, "arcuate_body"):
+        share[regions[name]] = 0.0
+    return share
+
+
 def _wire_columns(regions, target, source, half, sign, initial) -> None:
-    """Near columns excite each other and far ones inhibit. Inputs excite their column."""
-    region = regions["arcuate_body"]
+    """Wire the compass: eyes set the hill, its columns hold it and felt turns move it."""
+    region, legs = regions["arcuate_body"], regions["leg_input"]
     columns = arcuate_columns(region.stop - region.start)
-    sector = math.tau / ARCUATE_COLUMNS
-    local = source % half
+    turning = turning_cells(region.stop - region.start)
+    sector, local = math.tau / ARCUATE_COLUMNS, source % half
     onto = (target >= region.start) & (target < region.stop)
+    receiver = np.zeros(len(target), dtype=int)
+    receiver[onto] = turning[target[onto] - region.start]
+
     inside = onto & (local >= region.start) & (local < region.stop)
+    own, place = source[inside] < half, local[inside] - region.start
+    sender, receives = turning[place], receiver[inside]
     # Bearings are positive on the left, which is the side of every target here.
     to_bearing = (columns[target[inside] - region.start] + 0.5) * sector
-    from_bearing = (columns[local[inside] - region.start] + 0.5) * sector
-    from_bearing = np.where(source[inside] < half, from_bearing, -from_bearing)
-    apart = np.abs((to_bearing - from_bearing + math.pi) % math.tau - math.pi)
-    profile = _COLUMN_EXCITATION * np.exp(-0.5 * (apart / _COLUMN_WIDTH_RAD) ** 2)
-    profile -= _COLUMN_INHIBITION
-    sources_per_column = np.bincount(target[inside], minlength=half) / ARCUATE_COLUMNS
-    initial[inside] = profile / sources_per_column[target[inside]]
-    sign[inside] = np.where(apart < 1.5 * sector, 1, -1)
+    from_bearing = (columns[place] + 0.5) * sector * np.where(own, 1, -1)
+    # Turning left lowers the bearing of whatever was seen, so the hill moves to the right. For
+    # a sender on the right side, a turn toward it is a turn to the right.
+    apart = to_bearing - from_bearing + _PUSH_SHIFT_RAD * np.where(own, sender, -sender)
+    apart = np.abs((apart + math.pi) % math.tau - math.pi)
 
-    # Each sensory region is averaged by itself, so silent detail cannot dilute motion.
+    def hill(excitation, width, inhibition):
+        return excitation * np.exp(-0.5 * (apart / width) ** 2) - inhibition
+
+    strength = np.select(
+        [(sender == 0) & (receives == 0), sender == 0, receives == 0],
+        [hill(_HOLD_EXCITATION, _HOLD_WIDTH_RAD, _HOLD_INHIBITION),
+         hill(_COPY_EXCITATION, _COPY_WIDTH_RAD, _COPY_INHIBITION),
+         hill(_PUSH_EXCITATION, _PUSH_WIDTH_RAD, _PUSH_INHIBITION)], _ALMOST_NONE)
+    # Senders of one kind in one column share its strength.
+    group = np.stack((target[inside], own, columns[place], sender))
+    _, member, alike = np.unique(group, axis=1, return_inverse=True, return_counts=True)
+    initial[inside] = strength / alike[member.ravel()]
+    sign[inside] = np.where(strength > 0, 1, -1)
+
+    # Leg neurons feel, in four equal groups, turning toward this side, turning away from it,
+    # walking forward and walking backward.
+    felt = onto & (local >= legs.start) & (local < legs.stop)
+    per_channel = (legs.stop - legs.start) // 4
+    channel = (local[felt] - legs.start) // per_channel
+    matching = channel == np.where(receiver[felt] == 1, 0, 1)
+    initial[felt] = np.where(
+        (receiver[felt] == 0) | (channel > 1), 0.0,
+        np.where(matching, _TURN_EXCITATION, -_TURN_INHIBITION)) / per_channel
+
+    # Each eye region is averaged by itself, so silent detail cannot dilute motion. The eyes
+    # speak to the neurons that hold the direction.
     for name in EYE_REGIONS:
         inputs = regions[name]
         entering = onto & (source >= inputs.start) & (source < inputs.stop)
-        matching = np.bincount(target[entering], minlength=half)
-        initial[entering] = _COLUMN_INPUT / matching[target[entering]]
+        seen = np.bincount(target[entering], minlength=half)
+        initial[entering] = np.where(
+            receiver[entering] == 0, _COLUMN_INPUT / seen[target[entering]], _ALMOST_NONE)
         sign[entering] = 1
 
 

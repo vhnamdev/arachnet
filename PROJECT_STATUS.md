@@ -5,7 +5,7 @@ Cập nhật: 26/12/2026
 | Phần | Trạng thái |
 |---|---|
 | **Vision** | Đã chạy cả chuỗi trong mô phỏng: tự chọn mục tiêu, giữ qua che khuất, bắt lại |
-| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Não nhận thêm cảm giác từ chân. Học được bài quay, giữ khoảng cách và né vật to, bài săn đạt khoảng 67%, bài tìm mồi đã mất dấu đạt khoảng 68% nhưng còn thất thường giữa các não. Chưa chạy cả vòng trên robot |
+| **Bộ não** | Đang làm trên nhánh `brain`. Xong lõi 512 nơ-ron, phần nối vision vào não và phần đổi nơ-ron đi xuống thành lệnh đi. Đã có sân tập 2D, luật học riêng và PPO để so. Não nhận thêm cảm giác từ chân. Học được bài quay, giữ khoảng cách và né vật to, bài săn đạt khoảng 67%, bài tìm mồi đã mất dấu đạt khoảng 99% khi robot quay đúng tốc độ đã tập. Chưa chạy cả vòng trên robot |
 | **Vận động** | Có nguyên mẫu CPG, quỹ đạo chân và IK chạy trong MuJoCo |
 | **Cảm nhận rung ở chân** | Ý tưởng, làm sau vision |
 | **Robot thật** | Chưa bắt đầu |
@@ -31,7 +31,7 @@ Cập nhật: 26/12/2026
 
 ## Việc tiếp theo
 
-Giúp não nào cũng tìm ra cách giải bài tìm mồi đã mất dấu, rồi đo lần cuối trên seed và cảnh mới.
+Giúp não vẫn dừng đúng hướng khi robot quay chậm hơn bình thường, so lại công bằng với nối ngẫu nhiên và các baseline, rồi đo lần cuối trên seed và cảnh mới.
 
 ## Lõi bộ não
 
@@ -46,11 +46,13 @@ Giúp não nào cũng tìm ra cách giải bài tìm mồi đã mất dấu, r�
 
 **Cảm giác từ chân:** mỗi bên có 8 nơ-ron nhận tốc độ đi và tốc độ xoay hiện tại, không nhận góc đã xoay. Chúng nối vào thể nấm và thể vòng cung, theo Babu và Barth (1984). Cách mã hóa và sai số 10% là giả định.
 
-**Thể vòng cung:** 16 cột, mỗi cột canh một hướng 22,5°. Tín hiệu đi vào đúng cột theo hướng. Cột cùng hướng và cột sát bên kích thích, các cột còn lại ức chế. Dấu cộng trừ cố định, độ mạnh được huấn luyện. Trước khi huấn luyện, vùng này giữ một hướng ít nhất 2 giây sau khi tín hiệu tắt, chọn hướng mạnh hơn khi có hai tín hiệu, và chuyển sang hướng mới trong 2 giây. Chưa kiểm tra xem khả năng này còn giữ được sau khi huấn luyện.
+**Thể vòng cung là một la bàn bẩm sinh:** 16 cột, mỗi cột canh một hướng 22,5°. Tín hiệu từ mắt đặt một "ngọn đồi" hoạt động vào đúng cột theo hướng mồi, và ngọn đồi còn lại sau khi mồi khuất. Trong mỗi cột, hai trên sáu nơ-ron mỗi bên nghe tốc độ xoay từ chân và đẩy ngọn đồi sang cột kế bên, nên nó vẫn chỉ đúng chỗ mồi khi robot xoay (góc = tốc độ xoay × thời gian). Độ mạnh được [chỉnh sẵn một lần](experiments/compass/compass_fit.py) chỉ để bám hướng, không dùng điểm thưởng hay bài tập nào, rồi giữ cố định. Não chỉ học cách đọc nó. Mạch này mượn từ ruồi giấm, **chưa ai chứng minh ở nhện**, nên bài báo phải ghi là giả định và là phần có sẵn, không phải học được.
+
+**Giác quan im khi không có tín hiệu:** nơ-ron đầu vào của mắt và chân không được học ngưỡng riêng. Trước đây chúng học thành tự sáng trong bóng tối và báo mồi giả.
 
 **Đầu ra:** mỗi bên có 8 nơ-ron đi xuống, [chia đều](interfaces/motor.py) thành bốn nhóm: tiến, lùi, rẽ, đứng lại. Nhóm rẽ ở nửa trái ra lệnh rẽ trái, ở nửa phải ra lệnh rẽ phải. Nhóm hoạt động mạnh nhất quyết định lệnh, tất cả im thì robot đứng yên. Cách chia này là giả định, chưa có số liệu của nhện. Trong MuJoCo, robot tiến, lùi, rẽ trái và rẽ phải đúng theo mức hoạt động đặt sẵn.
 
-Bản 512 nơ-ron có **13.928** độ mạnh cần học. [Bài thử học](experiments/brain_learning.py) dùng tín hiệu nhân tạo, yêu cầu nhớ bên và loại tín hiệu 0,4 giây sau khi tắt. Trên 1.000 mẫu mới, cấu trúc nhện đạt **100%** và **100%** ở seed 0 và 1, nối ngẫu nhiên đạt **100%** và **77,1%** (đoán bừa 12,5%). Số này đo trước khi có cảm giác từ chân. Hai seed là quá ít để kết luận cấu trúc nào tốt hơn.
+Bản 512 nơ-ron có **13.928** độ mạnh, trong đó **8.408** được học và phần còn lại là la bàn bẩm sinh. [Bài thử học](experiments/brain_learning.py) dùng tín hiệu nhân tạo, yêu cầu nhớ bên và loại tín hiệu 0,4 giây sau khi tắt. Trên 1.000 mẫu mới, cấu trúc nhện đạt **100%** và **100%** ở seed 0 và 1, nối ngẫu nhiên đạt **100%** và **77,1%** (đoán bừa 12,5%). Số này đo trước khi có cảm giác từ chân và la bàn. Hai seed là quá ít để kết luận cấu trúc nào tốt hơn.
 
 Số nơ-ron từng vùng, hằng số thời gian, tỉ lệ 56/16, luật cột gần và xa, cách mã hóa đầu ra, vị trí khối chọn hành động và sự ức chế giữa các hành động đều là giả định.
 
@@ -117,11 +119,17 @@ Nối kiểu nhện hơn GRU 4,5 điểm ở bài khoảng cách (khoảng tin c
 
 | | Quay | Khoảng cách | Né vật to | Tìm mồi mất dấu | Săn | Trung bình |
 | --- | --- | --- | --- | --- | --- | --- |
-| ArachNet, nối kiểu nhện | 99,2% | 96,2% | 88,3% | 67,7% | 67,1% | **83,7%** |
-| ArachNet, nối ngẫu nhiên toàn não | 99,4% | 95,8% | 85,3% | 40,2% | 66,3% | 77,4% |
+| **ArachNet hiện tại**, giác quan im và la bàn | 99,1% | 96,1% | 88,6% | **99,4%** | 67,5% | **90,1%** |
+| ArachNet, chỉ giác quan im | 99,0% | 95,5% | 87,6% | 86,1% | 66,6% | 87,0% |
+| ArachNet trước đó, nối kiểu nhện | 99,2% | 96,2% | 88,3% | 67,7% | 67,1% | 83,7% |
+| ArachNet trước đó, nối ngẫu nhiên toàn não | 99,4% | 95,8% | 85,3% | 40,2% | 66,3% | 77,4% |
 | GRU dạy bằng PPO | 97,3% | 91,8% | 81,7% | 70,2% | 64,3% | 81,1% |
 
-Trung bình năm bài, nối kiểu nhện hơn nối ngẫu nhiên 6,3 điểm (khoảng tin cậy 95%: 4,0 đến 8,5). So với GRU thì hơn 2,6 điểm, chưa phân biệt được (-0,4 đến 5,7). Điểm tìm mồi của từng não từ 35% đến 94%.
+So với bản trước, bản hiện tại hơn 6,5 điểm trung bình (khoảng tin cậy 95%: 4,7 đến 8,2) và 31,7 điểm ở bài tìm mồi (23,3 đến 40,0). Bốn bài còn lại không khác rõ. Trong 24 lượt học, lượt thấp nhất ở bài tìm mồi đạt 96%. Tắt cảm giác từ chân lúc chấm thì điểm bài này còn khoảng 12%.
+
+**Chưa kết luận được về cấu trúc nhện ở bản hiện tại.** Nối ngẫu nhiên phải nhận đúng hai thay đổi này rồi mới so công bằng, đang đo. Giữa hai bản trước đó, nối kiểu nhện hơn nối ngẫu nhiên 6,3 điểm (4,0 đến 8,5). GRU không có la bàn có sẵn, bài báo phải ghi rõ.
+
+**Điểm yếu:** khi robot quay chậm hơn bình thường, não dừng quá sớm. Điểm tìm mồi ở 0,7 / 0,85 / 1,0 / 1,2 lần tốc độ là khoảng 10 / 64 / 99 / 99%, bản trước là 35 / 54 / 66 / 64% (300 cảnh, lượt học đầu).
 
 Hai điều trong bài học đã được sửa sau khi thấy kết quả cũ, nên bài báo phải ghi rõ: bài tìm mồi trước đây trả điểm cho việc quay qua quay lại, và bài né vật to từng dạy ngược với bài khoảng cách khi mồi ở quá gần.
 

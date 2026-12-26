@@ -3,6 +3,7 @@
 import torch
 from torch.distributions import Categorical
 
+from core.connectivity import learning_share
 from core.network import BrainNetwork
 
 from .policy import CommandReadout, as_drive, brain_act, hold, value_features
@@ -15,6 +16,7 @@ class PPO:
         self.brain, self.readout = brain, CommandReadout(brain)
         # The network that is trained is also the one that chooses commands while playing.
         self.policy, self.act = brain, brain_act(brain)
+        self.may_learn = torch.as_tensor(learning_share(brain.regions))
         self.discount, self.trace_decay = discount, trace_decay
         self.clip, self.entropy = clip, entropy
         self.epochs, self.minibatches = epochs, minibatches
@@ -77,6 +79,11 @@ class PPO:
                         - self.entropy * policy.entropy().mean())
                 self.optimizer.zero_grad()
                 loss.backward()
+                if self.policy is self.brain:
+                    # What is inborn for our own rule is inborn here as well.
+                    synapses, neurons = self.brain.synapses, self.brain.neurons
+                    synapses.strength.grad *= self.may_learn[synapses.index[0]]
+                    neurons.bias.grad *= self.may_learn
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), 0.5)
                 self.optimizer.step()
         return reward.sum(1).mean().item()

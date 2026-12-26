@@ -8,7 +8,7 @@ With a single brain on the CPU the results are those of `TraceRL` (see tests/tes
 import numpy as np
 import torch
 
-from core.connectivity import INPUT_REGIONS
+from core.connectivity import INPUT_REGIONS, learning_share
 from interfaces.sensory import (
     _OTHER_OBJECT_GAIN, EYE_REGIONS, FULL_CLOSING_M_S, FULL_SPEED_M_S, FULL_WIDTH_M,
     NEAR_EDGE_M, NEAR_M)
@@ -151,6 +151,7 @@ class ManyTraceRL:
         self.boredom, self.lessons = np.zeros(count), [{} for _ in range(count)]
         self.value = torch.zeros(count, features, device=device)
         self.usual = torch.zeros(count, len(REWARD_KINDS), features, device=device)
+        self.may_learn = torch.as_tensor(learning_share(brains.regions), device=device)
         self.adam = _Adam(brains.strength), _Adam(brains.bias), _Adam(self.value)
 
     def _message(self, chosen, slopes, rates, matrix):
@@ -258,7 +259,7 @@ class ManyTraceRL:
             change = change + push.flatten(1, 3).mT @ source.flatten(1, 3)
             bias_change = bias_change + push.sum((1, 2, 3))
         value_change = torch.einsum("tgb,tgbf->gf", credit, features[:-1])
-        size = self._blame(run, features, start, nets)
+        size = self._blame(run, features, start, nets) * self.may_learn
 
         scale = 1 / (surprise.shape[0] * surprise.shape[2])
         strength, sign = brains.strength[nets], brains.sign[nets]

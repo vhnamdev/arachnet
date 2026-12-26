@@ -3,7 +3,8 @@ import pytest
 import torch
 
 from core.connectivity import (
-    ACTIONS, INPUT_REGIONS, LINKS, arcuate_columns, build_connectivity, region_counts,
+    ACTIONS, INPUT_REGIONS, LINKS, arcuate_columns, build_connectivity, learning_share,
+    region_counts, turning_cells,
 )
 from core.network import BrainNetwork
 from core.synapse import MirroredSynapses
@@ -145,18 +146,17 @@ def _column_drive(net, columns, *, steps, strength=1.0):
     return motion, *(torch.zeros(1, steps, 2, net.input_size(name)) for name in INPUT_REGIONS[1:])
 
 
-@pytest.mark.parametrize("size, inputs", [(512, None), (2048, 80)])
-def test_arcuate_body_holds_one_direction_briefly_after_the_input_ends(size, inputs):
-    net = BrainNetwork(build_connectivity(size, inputs_per_neuron=inputs))
+def test_arcuate_body_keeps_one_direction_after_the_input_ends():
+    net = BrainNetwork()
     with torch.inference_mode():
         # Column 1 on the left is stronger than column 5 on the right.
         _, potential = net(*_column_drive(net, {1: 1.0, -6: 0.6}, steps=50))
-        rates, _ = net(*_column_drive(net, {}, steps=100), potential)
-    # A step lasts 20 ms. The direction outlives the input by about half a second.
-    soon, late = _column_rates(net, rates[0, 14]), _column_rates(net, rates[0, -1])
-    assert abs(int(soon.argmax()) - 9) <= 1
-    assert soon.max() > 0.5
-    assert late.max() < 0.05
+        rates, _ = net(*_column_drive(net, {}, steps=250), potential)
+    # A step lasts 20 ms, so this is five seconds in the dark.
+    late = _column_rates(net, rates[0, -1])
+    assert abs(int(late.argmax()) - 9) <= 1
+    # The mean of a column includes its turning neurons, which are nearly silent here.
+    assert late.max() > 0.1 and late[:7].max() == 0
 
 
 def test_arcuate_body_moves_to_a_new_direction():
@@ -167,19 +167,29 @@ def test_arcuate_body_moves_to_a_new_direction():
     assert _column_rates(net, rates[0, -1]).argmax() == 2
 
 
-def test_arcuate_signs_follow_the_circle():
+def test_only_one_layer_of_the_arcuate_body_answers_to_turning():
+    kind = turning_cells(48)
+    assert (kind[:24] == 0).all()
+    assert [(kind[24:] == k).sum() for k in (-1, 0, 1)] == [8, 8, 8]
+
+
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_senses_and_compass_are_inborn(shuffle):
     wiring = build_connectivity()
+    share = learning_share((wiring.shuffled(1) if shuffle else wiring).regions)
+    learns = {name for name, place in wiring.regions.items() if share[place].all()}
+    assert learns == set(wiring.regions) - {*INPUT_REGIONS, "arcuate_body"}
+    assert set(share) == {0.0, 1.0}
+
+
+def test_shuffling_can_keep_the_inputs_of_one_region():
+    wiring = build_connectivity()
+    control = wiring.shuffled(3, keep="arcuate_body")
     region = wiring.regions["arcuate_body"]
-    columns = arcuate_columns(region.stop - region.start)
-    inside = (wiring.target >= region.start) & (wiring.target < region.stop)
-    inside &= wiring.source % wiring.half_size >= region.start
-    inside &= wiring.source % wiring.half_size < region.stop
-    onto = columns[wiring.target[inside] - region.start]
-    other = columns[wiring.source[inside] % wiring.half_size - region.start]
-    same_side = wiring.source[inside] < wiring.half_size
-    # Across the midline the front columns touch each other, and so do the rear ones.
-    apart = np.where(same_side, abs(onto - other), np.minimum(onto + other + 1, 15 - onto - other))
-    np.testing.assert_array_equal(wiring.sign[inside], np.where(apart <= 1, 1, -1))
+    kept = (wiring.target >= region.start) & (wiring.target < region.stop)
+    np.testing.assert_array_equal(control.source[kept], wiring.source[kept])
+    np.testing.assert_array_equal(control.source[~kept], wiring.shuffled(3).source[~kept])
+    assert np.mean(control.source[~kept] != wiring.source[~kept]) > 0.5
 
 
 def test_activity_decays_without_connections():

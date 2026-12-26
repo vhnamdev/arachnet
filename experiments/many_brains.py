@@ -1,8 +1,9 @@
 """Train several brains of the same kind at once, on a GPU if there is one.
 
 Same lessons, order, practice, scenes and scoring as `experiments.brain_rl.run`, for our own
-learning rule only. The wiring is spider, random_inside, random, or one route such as
-"motion_input>arcuate_body", which is then the only one that is redrawn inside its regions.
+learning rule only. The wiring is spider, random_inside, random, random_compass (all is redrawn
+but the inputs of the inborn compass), or one route such as "motion_input>arcuate_body", which is
+then the only one that is redrawn inside its regions.
 The luck of all brains comes from one generator, so `--draw` repeats a run with other luck.
 """
 
@@ -25,7 +26,8 @@ def wire(wiring: str, seed: int):
         return base
     route = tuple(wiring.split(">")) if ">" in wiring else None
     return base.shuffled(
-        seed, within_regions=route is not None or wiring == "random_inside", only=route)
+        seed, within_regions=route is not None or wiring == "random_inside", only=route,
+        keep="arcuate_body" if wiring == "random_compass" else None)
 
 
 def train(wiring: str, seeds: list[int], *, names=tuple(LESSONS), earlier_batches=96, batches=576,

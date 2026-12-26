@@ -28,7 +28,7 @@ backwards, or to send messages back along the same strengths; both are assumed.
 import torch
 from torch.distributions import Categorical
 
-from core.connectivity import INPUT_REGIONS
+from core.connectivity import INPUT_REGIONS, learning_share
 from core.network import BrainNetwork
 from interfaces.motor import COMMANDS
 
@@ -82,6 +82,7 @@ class TraceRL:
         # lessons that go well and stays alert in the others.
         self.settles, self.lessons = settles, {}
         self.target, self.source = brain.synapses.index
+        self.may_learn = torch.as_tensor(learning_share(brain.regions))
         features = value_features(brain, brain.rest()).shape[-1]
         self.value = torch.zeros(features)
         self.usual = torch.zeros(len(REWARD_KINDS), features)
@@ -248,7 +249,8 @@ class TraceRL:
             change = change + weighted.reshape(-1, half).T @ sources
             bias_change = bias_change + weighted.sum((0, 1, 2))
         value_change = torch.einsum("tb,tbf->f", credit, features[:-1])
-        size = self._blame_by_kind(run, features, start) if self.judge_neurons else None
+        size = self._blame_by_kind(run, features, start) if self.judge_neurons else 1.0
+        size = size * self.may_learn
 
         scale = 1 / surprise.numel()
         # `weight` may store a magnitude, so turn the change into a change of `strength`.
@@ -258,10 +260,9 @@ class TraceRL:
         self.optimizer.param_groups[0]["lr"] = self.lr * self.alertness
         before = synapses.strength.clone(), neurons.bias.clone()
         self.optimizer.step()
-        if size is not None:
-            # Adam evens out constant factors, so blame has to scale the finished step.
-            synapses.strength.copy_(before[0] + size[self.target] * (synapses.strength - before[0]))
-            neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
+        # Adam evens out constant factors, so blame has to scale the finished step.
+        synapses.strength.copy_(before[0] + size[self.target] * (synapses.strength - before[0]))
+        neurons.bias.copy_(before[1] + size * (neurons.bias - before[1]))
         self.value.grad = -scale * value_change
         self.value_optimizer.step()
 
