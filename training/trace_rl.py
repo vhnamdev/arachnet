@@ -60,6 +60,17 @@ _REACH = os.environ.get("REACH", "")
 _NEAR = float(os.environ.get("NEAR", 0))
 # Draft switch: how far a drawer pulls its strengths back after each batch of runs.
 _DRAWER = float(os.environ.get("DRAWER", 0))
+# Draft switch TRY: the least chance of every command while practicing. A command the brain never
+# gives is never paid for either, so the brain cannot find out that it would have been right.
+_TRY = float(os.environ.get("TRY", 0))
+
+
+def try_neglected(chances: torch.Tensor) -> torch.Tensor:
+    """Lift neglected commands to the least chance. Only practice does this, never scoring."""
+    if not _TRY:
+        return chances
+    lifted = chances.clamp(min=_TRY)
+    return lifted / lifted.sum(-1, keepdim=True)
 
 
 class TraceRL:
@@ -206,8 +217,11 @@ class TraceRL:
                 learned = decision
             if decision == decisions:
                 break
-            policy = Categorical(logits=self.readout.logits(
-                torch.stack(rates[-READ_STEPS:]).mean(0)))
+            logits = self.readout.logits(torch.stack(rates[-READ_STEPS:]).mean(0))
+            # What counts is a command against what was tried on average. That is not the exact
+            # policy gradient, in which a command the brain neglects would hardly count.
+            policy = (Categorical(probs=try_neglected(logits.softmax(-1))) if _TRY
+                      else Categorical(logits=logits))
             command = policy.sample()
             chosen = torch.nn.functional.one_hot(command, len(COMMANDS)) - policy.probs
             pushes, sources, influence = self.message(chosen, slopes, rates, dense)

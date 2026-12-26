@@ -17,7 +17,7 @@ from .arena import REWARD_KINDS
 from .policy import BRAIN_STEPS, READ_STEPS, TEMPERATURE, CommandReadout
 from .trace_rl import (
     _BORED_CURIOSITY, _FULL_REGION_ERROR, _FULL_SHIFT, _MIN_ALERTNESS, _PERFECT_REWARD,
-    _SILENT_SLOPE, _TRACE_DECISIONS, _USUAL_RATE)
+    _SILENT_SLOPE, _TRACE_DECISIONS, _TRY, _USUAL_RATE, try_neglected)
 
 _FIELDS = ("bearing_rad", "distance_m", "speed_m_s", "closing_m_s", "width_m", "in_view",
            "certainty", "position_confidence", "is_target")
@@ -209,6 +209,8 @@ class ManyTraceRL:
             if decision == decisions:
                 break
             chances = brains.logits(torch.stack(rates[-READ_STEPS:]).mean(0)).log_softmax(-1)
+            if _TRY:
+                chances = try_neglected(chances.exp()).log()
             command = torch.multinomial(chances.exp().flatten(0, 1), 1, True).view(len(numbers), -1)
             chosen = torch.nn.functional.one_hot(command, chances.shape[-1]) - chances.exp()
             pushes, sources, influence = self._message(chosen, slopes, rates, matrix)

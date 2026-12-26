@@ -425,3 +425,15 @@ def test_a_gru_with_the_compass_acts_as_it_is_replayed_and_leaves_the_compass_al
         logits, state = act([drive[:, step] for drive in drives], state)
         steps.append(logits)
     torch.testing.assert_close(torch.stack(steps, 1), whole)
+
+
+def test_neglected_commands_are_tried_and_nothing_changes_without_the_switch(monkeypatch):
+    from training import trace_rl
+
+    chances = torch.tensor([[0.97, 0.02, 0.01, 0.0, 0.0]])
+    monkeypatch.setattr(trace_rl, "_TRY", 0.0)
+    assert trace_rl.try_neglected(chances) is chances
+    monkeypatch.setattr(trace_rl, "_TRY", 0.02)
+    lifted = trace_rl.try_neglected(chances)
+    assert lifted.min() > 0.018 and lifted.argmax() == 0
+    torch.testing.assert_close(lifted.sum(-1), torch.ones(1))
