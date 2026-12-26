@@ -53,6 +53,16 @@ _COLUMN_INHIBITION = 0.105 * _HOLD
 # target can move the hill within about a second.
 _COLUMN_INPUT = 4.0
 
+# Draft COMPASS=turn (Nam's idea: angle = turning speed x time). The hill of activity lasts, and
+# turning moves it around the ring of columns, so it keeps pointing at the place that was seen.
+# In every column two of the six neurons on a side answer to a turn to their own side or away
+# from it, and pass the hill on to the next column, as in the heading circuit of the fruit fly.
+# Nothing like it has been shown in spiders. The numbers were fitted so that the hill follows
+# turns of 0.6 to 1.25 times the measured speed; no reward and no lesson was used for that.
+_TURNING = dict(
+    ee=0.8378, ei=0.2441, ew=0.5396, s=0.6250, sw=0.9687, sh=0.9718, si=0.0395, k=0.7128, kw=0.1698, kj=0.3335, g=1.0778, go=0.6775
+)
+
 
 @dataclass(frozen=True)
 class Link:
@@ -255,6 +265,63 @@ def _wire_columns(regions, target, source, half, sign, initial) -> None:
         matching = np.bincount(target[entering], minlength=half)
         initial[entering] = _COLUMN_INPUT / matching[target[entering]]
         sign[entering] = 1
+    compass = os.environ.get("COMPASS", "")
+    if compass == "turn":
+        _wire_turning(regions, target, source, half, sign, initial)
+    elif compass:
+        raise ValueError(f"unknown COMPASS: {compass}")
+
+
+def turning_cells(neurons: int) -> np.ndarray:
+    """Return what each arcuate neuron on one side does: 0 holds the direction, 1 answers to a
+    turn toward its own side, -1 to a turn away from it."""
+    per_place = neurons // (ARCUATE_LAYERS * ARCUATE_COLUMNS // 2)
+    number, place = np.arange(neurons) % per_place, np.arange(neurons) // per_place
+    kind = np.where(number < per_place // 3, 1, np.where(number < 2 * (per_place // 3), -1, 0))
+    return np.where(place < ARCUATE_COLUMNS // 2, 0, kind)
+
+
+def _wire_turning(regions, target, source, half, sign, initial) -> None:
+    region, legs, p = regions["arcuate_body"], regions["leg_input"], _TURNING
+    columns, kinds = (f(region.stop - region.start) for f in (arcuate_columns, turning_cells))
+    sector, local = math.tau / ARCUATE_COLUMNS, source % half
+    onto = (target >= region.start) & (target < region.stop)
+    kind = np.zeros(len(target), dtype=int)
+    kind[onto] = kinds[target[onto] - region.start]
+
+    inside = onto & (local >= region.start) & (local < region.stop)
+    own = source[inside] < half
+    place = local[inside] - region.start
+    sender, receiver = kinds[place], kind[inside]
+    # On the other side a turn toward it is a turn away from here.
+    turn = np.where(own, sender, -sender)
+    to_bearing = (columns[target[inside] - region.start] + 0.5) * sector
+    from_bearing = (columns[place] + 0.5) * sector * np.where(own, 1, -1)
+    # A turn to the left moves whatever is seen to the right, so its bearing falls.
+    gap = to_bearing - from_bearing + p["sh"] * turn
+    gap = np.abs((gap + math.pi) % math.tau - math.pi)
+    hill = lambda width: np.exp(-0.5 * (gap / width) ** 2)
+    value = np.select(
+        [(sender == 0) & (receiver == 0), (sender == 0), (receiver == 0)],
+        [p["ee"] * hill(p["ew"]) - p["ei"], p["k"] * hill(p["kw"]) - p["kj"],
+         p["s"] * hill(p["sw"]) - p["si"]], 1e-3)
+    # Equal senders of one column share its strength; no neuron is wired to itself.
+    group = np.stack((target[inside], own, columns[place], sender))
+    _, member, alike = np.unique(group, axis=1, return_inverse=True, return_counts=True)
+    initial[inside] = value / alike[member.ravel()]
+    sign[inside] = np.where(value > 0, 1, -1)
+
+    felt = onto & (local >= legs.start) & (local < legs.stop)
+    # Leg neurons: turning toward this side, away from it, walking forward and backward.
+    quarter = (legs.stop - legs.start) // 4
+    channel = (local[felt] - legs.start) // quarter
+    same = channel == np.where(kind[felt] == 1, 0, 1)
+    initial[felt] = np.where((kind[felt] == 0) | (channel > 1), 0.0, np.where(
+        same, p["g"], -p["go"])) / quarter
+
+    # The eyes speak to the neurons that hold the direction.
+    seen = onto & ~inside & ~felt & (kind != 0)
+    initial[seen] = 1e-3
 
 
 def _action_signs(regions, target, source, half) -> np.ndarray:

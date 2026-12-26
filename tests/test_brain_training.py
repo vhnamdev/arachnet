@@ -349,3 +349,31 @@ def test_practice_turns_at_different_speeds_and_the_legs_feel_it(brain, monkeypa
         assert set(stuck.sum(0)) <= {0, 3, 4, 5, 6, 7, 8}
     scoring = LostPreyArena(5, make_encoder(brain), 3)
     assert scoring._pace() == 1.0
+
+
+def test_turning_compass_keeps_pointing_at_the_hidden_prey(monkeypatch):
+    from core.connectivity import arcuate_columns, turning_cells
+    from training.policy import as_drive, hold
+
+    monkeypatch.setenv("COMPASS", "turn")
+    wiring = build_connectivity(512)
+    brain = make_brain(wiring, 1)
+    region = brain.regions["arcuate_body"]
+    holds = torch.tensor(turning_cells(region.stop - region.start) == 0)
+    bearing = (torch.tensor(arcuate_columns(len(holds))) + 0.5) * math.tau / 16
+    bearing = torch.stack((bearing, -bearing))[:, holds]
+    arena, state = LostPreyArena(200, make_encoder(brain), 5), None
+    seen = arena.observe()
+    for _ in range(arena.decisions):
+        with torch.no_grad():
+            rates, state = brain(*map(hold, as_drive(seen)), state)
+        hill = rates[:, -1][..., region][..., holds]
+        pointed = torch.atan2((hill * bearing.sin()).sum((1, 2)), (hill * bearing.cos()).sum((1, 2)))
+        off = (pointed.numpy() - arena.bearing + math.pi) % math.tau - math.pi
+        seen, _ = arena.step(arena.rule())
+    assert np.mean(np.abs(off) < math.radians(20)) > 0.95
+    # The same connections as before; only signs and starting strengths differ.
+    monkeypatch.delenv("COMPASS")
+    old = build_connectivity(512)
+    np.testing.assert_array_equal(old.source, wiring.source)
+    np.testing.assert_array_equal(old.target, wiring.target)
